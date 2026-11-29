@@ -1217,3 +1217,63 @@ body { color: var(--ink); font-family: Inter, "Segoe UI", Arial, sans-serif; fon
 .finance-guide details { border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:10px 0; }
 .finance-guide summary { cursor:pointer; font-weight:650; }
 @media(max-width:600px){.finance-guide-body{padding:4px 12px 14px}.finance-guide-intro{padding:14px}.finance-guide-metrics b{font-size:17px}}
+
+
+/* Shared quick-filter and sort tools for Admin data tables. */
+.admin-table-tools { align-items: center; margin-top: 12px; }
+.admin-table-tools .admin-table-search-box { flex: 1 1 240px; }
+.admin-table-tools .admin-table-select { flex: 0 1 215px; }
+.admin-table-tools .admin-table-reset { min-height: 42px; }
+.admin-table-count {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.data-table tbody tr[hidden] { display: none !important; }
+.data-table tr[data-admin-filter-empty] td {
+  padding: 18px;
+  color: var(--muted);
+  text-align: center;
+  background: var(--surface-soft);
+}
+@media (max-width: 600px) {
+  .admin-table-tools .admin-table-search-box,
+  .admin-table-tools .admin-table-select,
+  .admin-table-tools .admin-table-reset { flex: 1 1 100%; width: 100%; min-width: 0; }
+  .admin-table-count { align-self: flex-start; }
+}
+
+
+/* Admin order date range filters. */
+.order-filter-toolbar > .date-filter {
+  flex: 0 1 210px;
+}
+.order-filter-toolbar > .date-filter input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 5px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #354761;
+  font: inherit;
+}
+.order-filter-toolbar > .date-filter input:focus {
+  box-shadow: none;
+}
+@media (max-width: 600px) {
+  .order-filter-toolbar > .date-filter {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+}

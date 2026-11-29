@@ -76,7 +76,8 @@ public class AdminApiServlet extends HttpServlet {
                 data = AdminDao.productDetail(id(path[1])).orElseThrow(() -> new NotFound("Không tìm thấy sản phẩm."));
             } else if (path.length == 1 && "orders".equals(path[0])) {
                 data = AdminDao.listOrders(request.getParameter("q"), request.getParameter("status"),
-                        request.getParameter("payment"), intParam(request, "page", 1), intParam(request, "size", 20));
+                        request.getParameter("payment"), request.getParameter("fromDate"), request.getParameter("toDate"),
+                        request.getParameter("dateSort"), intParam(request, "page", 1), intParam(request, "size", 20));
             } else if (path.length == 2 && "orders".equals(path[0])) {
                 data = AdminDao.orderDetail(id(path[1])).orElseThrow(() -> new NotFound("Không tìm thấy đơn hàng."));
             } else if (path.length == 1 && "quotes".equals(path[0])) {
