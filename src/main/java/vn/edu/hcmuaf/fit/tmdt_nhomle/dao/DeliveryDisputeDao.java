@@ -256,19 +256,7 @@ public final class DeliveryDisputeDao {
 
     /** Do not let Admin/customer completion bypass receipt confirmation for physical shipments. */
     public static boolean allShipmentsReceiptConfirmed(Connection conn, long orderId) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT COUNT(*) total,"
-                + " COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status,''))) IN ('DELIVERED','COMPLETED','ĐÃ GIAO')"
-                + " AND COALESCE(receipt_status,'NOT_READY') IN ('CONFIRMED','NOT_REQUIRED') THEN 0 ELSE 1 END),0) pending"
-                + " FROM shipments WHERE order_id=?")) {
-            ps.setLong(1, orderId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) return false;
-                long total = rs.getLong("total");
-                long pending = rs.getLong("pending");
-                return total == 0 || pending == 0;
-            }
-        }
+        return vn.edu.hcmuaf.fit.tmdt_nhomle.service.DeliveryFinancePolicy.allDelivered(conn, orderId, true);
     }
 
     private static ShipmentContext lockCustomerShipment(Connection conn, long shipmentId, long customerId)
@@ -312,6 +300,7 @@ public final class DeliveryDisputeDao {
             }
         }
         if (ghnUnverified) throw new IllegalArgumentException("GHN chưa xác minh giao hàng thành công.");
+        if (OrderStatus.CANCELLED.equals(orderStatus)) throw new IllegalArgumentException("Đơn đã hủy.");
         return new ShipmentContext(orderId, orderCode, orderStatus, shipmentStatus, receiptStatus);
     }
 
