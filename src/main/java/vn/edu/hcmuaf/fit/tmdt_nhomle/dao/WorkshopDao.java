@@ -7,6 +7,7 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.model.QuoteRequest;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.User;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.WorkshopWorkflow;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnTrackingPolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -225,11 +226,35 @@ public final class WorkshopDao {
                 return result;
             }
             result.put("available", true);
-            result.put("summary", one(conn, "SELECT COALESCE(SUM(gross_product_amount),0) grossRevenue,"
-                    + "COALESCE(SUM(commission_amount),0) platformFee,COALESCE(SUM(seller_net_amount),0) netRevenue,"
-                    + "COALESCE(SUM(CASE WHEN allocation_status='AVAILABLE' THEN seller_net_amount ELSE 0 END),0) availableRevenue,"
-                    + "COALESCE(SUM(CASE WHEN allocation_status='SETTLED' THEN seller_net_amount ELSE 0 END),0) settledRevenue"
-                    + " FROM order_financial_allocations WHERE shop_id=?", shopId));
+            result.put("summary", one(conn, """
+                    SELECT COALESCE(SUM(a.gross_product_amount-COALESCE(r.refund_amount,0)),0) grossRevenue,
+                        COALESCE(SUM(a.commission_amount-COALESCE(r.commission_reversal,0)),0) platformFee,
+                        COALESCE(SUM(a.seller_net_amount-COALESCE(r.seller_recovery,0)),0) netRevenue,
+                        COALESCE(SUM(CASE WHEN a.allocation_status='AVAILABLE' AND (
+                            o.status<>'Đã hoàn thành'
+                            OR o.completed_at IS NULL
+                            OR EXISTS(SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                            OR EXISTS(SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                                AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                            ) THEN a.seller_net_amount ELSE 0 END),0) heldRevenue,
+                        COALESCE(SUM(CASE WHEN a.allocation_status='AVAILABLE' AND o.status='Đã hoàn thành'
+                            AND o.completed_at IS NOT NULL
+                            AND NOT EXISTS(SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                            AND NOT EXISTS(SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                                AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                            THEN a.seller_net_amount ELSE 0 END),0) availableRevenue,
+                        COALESCE((SELECT SUM(st.seller_net_amount) FROM seller_monthly_settlements st
+                            WHERE st.shop_id=? AND st.status='READY'),0) pendingPayoutRevenue,
+                        COALESCE((SELECT SUM(st.seller_net_amount) FROM seller_monthly_settlements st
+                            WHERE st.shop_id=? AND st.status='PAID'),0) settledRevenue,
+                        COALESCE(SUM(COALESCE(r.open_recovery,0)),0) openRecovery
+                    FROM order_financial_allocations a JOIN orders o ON o.order_id=a.order_id
+                    LEFT JOIN (SELECT allocation_id,SUM(refund_amount) refund_amount,
+                        SUM(commission_reversal) commission_reversal,SUM(seller_recovery) seller_recovery,
+                        SUM(CASE WHEN adjustment_status='OPEN' THEN seller_recovery ELSE 0 END) open_recovery
+                        FROM financial_refund_adjustments GROUP BY allocation_id) r ON r.allocation_id=a.allocation_id
+                    WHERE a.shop_id=?
+                    """, shopId, shopId, shopId));
             result.put("months", rows(conn, "SELECT DATE_FORMAT(created_at,'%Y-%m') period,"
                     + "COALESCE(SUM(gross_product_amount),0) grossRevenue,COALESCE(SUM(seller_net_amount),0) netRevenue"
                     + " FROM order_financial_allocations WHERE shop_id=?"
@@ -989,13 +1014,43 @@ public final class WorkshopDao {
                             && !OrderStatus.SHIPPED.equals(currentStatus)) {
                         throw new IllegalArgumentException("Chỉ đơn hàng đang xử lý hoặc đang giao hàng mới có thể bàn giao kiện tiếp theo.");
                     }
-                    String effectiveCarrier = carrier.isEmpty() ? "PrintKraft Express" : carrier;
+                    // A parcel contains all lines owned by this workshop. Do not ship unfinished lines.
+                    try (PreparedStatement ready = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM order_items oi WHERE oi.order_id=? AND oi.shop_id=?"
+                            + " AND COALESCE(oi.status,'')<>? AND NOT EXISTS ("
+                            + "SELECT 1 FROM production_updates pu WHERE pu.order_item_id=oi.order_item_id"
+                            + " AND pu.shop_id=oi.shop_id AND pu.stage='READY_FOR_SHIPPING' AND pu.progress_percent=100"
+                            + " AND NOT EXISTS (SELECT 1 FROM production_updates newer"
+                            + " WHERE newer.order_item_id=pu.order_item_id AND newer.shop_id=pu.shop_id"
+                            + " AND (newer.created_at>pu.created_at OR (newer.created_at=pu.created_at"
+                            + " AND newer.production_update_id>pu.production_update_id))))")) {
+                        ready.setLong(1, orderId);
+                        ready.setLong(2, shopId);
+                        ready.setString(3, OrderStatus.SHIPPED);
+                        try (ResultSet rs = ready.executeQuery()) {
+                            if (rs.next() && rs.getLong(1)>0)
+                                throw new IllegalArgumentException("Tất cả sản phẩm của xưởng trong đơn phải sẵn sàng giao trước khi bàn giao.");
+                        }
+                    }
+                    String effectiveCarrier = carrier.isEmpty()
+                            ? (GhnSimulatorPolicy.enabled() ? GhnSimulatorPolicy.CARRIER : "PrintKraft Express")
+                            : carrier;
                     String carrierProvider = GhnTrackingPolicy.providerForCarrierLabel(effectiveCarrier);
-                    if ("GHN".equals(carrierProvider) && tracking.isEmpty()) {
+                    boolean simulated = GhnSimulatorPolicy.isSimulatorCarrier(effectiveCarrier);
+                    if (simulated && !GhnSimulatorPolicy.enabled()) {
+                        throw new IllegalArgumentException("GHN Simulator chỉ được dùng ở staging khi bật chế độ kiểm thử.");
+                    }
+                    if (!simulated && GhnSimulatorPolicy.isSimulatorCode(tracking)) {
+                        throw new IllegalArgumentException("Mã PKSIM chỉ dành cho GHN Simulator.");
+                    }
+                    if (!simulated && "GHN".equals(carrierProvider)
+                            && (tracking.isEmpty() || tracking.toUpperCase(java.util.Locale.ROOT).startsWith("PKSHIP-")
+                            || tracking.equalsIgnoreCase(orderCode))) {
                         throw new IllegalArgumentException(
                                 "Vận đơn GHN phải có OrderCode thực do GHN cấp. Không dùng mã đơn PrintKraft làm mã vận đơn GHN.");
                     }
-                    String effectiveTracking = tracking.isEmpty() ? "PKSHIP-" + orderCode : tracking;
+                    String effectiveTracking = simulated ? GhnSimulatorPolicy.newCode()
+                            : tracking.isEmpty() ? "PKSHIP-" + orderCode : tracking;
 
                     long shipmentId = -1L;
                     String existingCarrier = "";

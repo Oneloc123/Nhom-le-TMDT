@@ -80,7 +80,7 @@
                                     <div class="delivery-carrier-sync">
                                         <c:choose>
                                             <c:when test="${not empty deliveryShipment.carrierDeliveryVerifiedAt}">
-                                                <strong>GHN đã xác minh giao hàng thành công</strong>
+                                                <strong><c:out value="${deliveryShipment.carrier eq 'GHN Simulator' ? 'GHN Simulator xác nhận giao hàng (kiểm thử)' : 'GHN đã xác minh giao hàng thành công'}"/></strong>
                                                 <span>GHN xác minh lúc: <b><c:out value="${deliveryShipment.carrierDeliveryVerifiedAt}"/></b></span>
                                             </c:when>
                                             <c:when test="${deliveryShipment.shipmentStatus eq 'DELIVERED' or deliveryShipment.shipmentStatus eq 'ĐÃ GIAO'}">
@@ -102,7 +102,7 @@
                                     </div>
                                 </c:if>
                                 <c:choose>
-                                    <c:when test="${deliveryShipment.receiptStatus eq 'WAITING'}">
+                                    <c:when test="${deliveryShipment.receiptStatus eq 'WAITING' and (deliveryShipment.carrierProvider ne 'GHN' or not empty deliveryShipment.carrierDeliveryVerifiedAt) and (deliveryShipment.shipmentStatus eq 'DELIVERED' or deliveryShipment.shipmentStatus eq 'ĐÃ GIAO')}">
                                         <form method="post" action="${pageContext.request.contextPath}/order-tracking" class="delivery-confirm-form">
                                             <input type="hidden" name="csrfToken" value="<%= vn.edu.hcmuaf.fit.tmdt_nhomle.util.Csrf.ensureToken(request) %>">
                                             <input type="hidden" name="action" value="confirmReceipt">

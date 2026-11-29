@@ -17,7 +17,7 @@ function createFormData(form) {
   };
 }
 
-async function renderPage({ pathname, search = "", responses, postResponse = { updated: true } }) {
+async function renderPage({ pathname, search = "", responses, postResponse = { updated: true }, ghnSimulatorEnabled = false }) {
   const listeners = {};
   const fetchCalls = [];
   const intervalCallbacks = [];
@@ -34,7 +34,7 @@ async function renderPage({ pathname, search = "", responses, postResponse = { u
   }
   let html = "";
   const root = {
-    dataset: { contextPath: "" },
+    dataset: { contextPath: "", ghnSimulatorEnabled: String(ghnSimulatorEnabled) },
     htmlWrites: 0,
     get innerHTML() { return html; },
     set innerHTML(value) { html = String(value); this.htmlWrites += 1; },
@@ -915,6 +915,57 @@ test("ready-to-ship order detail exposes shipping form and posts to /orders/item
   assert.equal(body.get("action"), "SHIP");
   assert.equal(body.get("carrier"), "GHN");
   assert.equal(body.get("trackingNumber"), "GHN-999");
+});
+
+test("staging simulator defaults handoff and ignores manually entered tracking code", async () => {
+  const { root, listeners, fetchCalls } = await renderPage({
+    pathname: "/workshop/orders",
+    ghnSimulatorEnabled: true,
+    search: "?shopId=6",
+    responses: {
+      "/workshop/api/session": { name: "Tân", email: "workshop01@example.test", shops: [{ id: 6, name: "Hanoi Layer Lab" }] },
+      "/workshop/api/orders": {
+        items: [{
+          id: 10, code: "PK-12345678-000001", productName: "In 3D: test_3d_torus.obj",
+          quantity: 1, lineTotal: 2000000, placedAt: "",
+          orderStatus: "Đang xử lý", paymentStatus: "Đã đặt cọc 30% (ZaloPay)",
+          latestStage: "READY_FOR_SHIPPING", latestProgress: 100
+        }],
+        options: [[]], page: 1, pages: 1, total: 1
+      },
+      "/workshop/api/orders/10": {
+        id: 10, code: "PK-12345678-000001", productName: "In 3D: test_3d_torus.obj",
+        orderStatus: "Đang xử lý", paymentStatus: "Đã đặt cọc 30% (ZaloPay)",
+        quantity: 1, unitPrice: 2000000, orderStatusHistory: [],
+        productionUpdates: [{ stage: "READY_FOR_SHIPPING", progressPercent: 100, createdAt: "", createdBy: "Tân" }],
+        shipments: [{ id: 1, carrier: "PrintKraft Express", trackingNumber: "PKSHIP-PK-12345678-000001", status: "PREPARING" }]
+      }
+    }
+  });
+
+  await listeners.click({ target: { closest: () => ({ dataset: { action: "order-detail", id: "10" } }) } });
+  assert.match(root.innerHTML, /data-form="workshop-shipment"/);
+  assert.match(root.innerHTML, /Bắt đầu giao hàng/);
+  assert.match(root.innerHTML, /name="carrier" value="GHN Simulator" readonly/);
+  assert.match(root.innerHTML, /name="trackingNumber" value="" placeholder="PKSIM-/);
+
+  const form = {
+    dataset: { form: "workshop-shipment", id: "10" },
+    values: { carrier: "GHN", trackingNumber: "GHN-999", note: "Đã bàn giao bưu tá" }
+  };
+  await listeners.submit({
+    target: { closest: () => form },
+    submitter: { value: "SHIP" },
+    preventDefault() {}
+  });
+
+  const post = fetchCalls.find(call => call.method === "POST");
+  assert.ok(post);
+  assert.equal(post.url.pathname, "/workshop/api/orders/items/10/shipment");
+  const body = new URLSearchParams(post.body);
+  assert.equal(body.get("action"), "SHIP");
+  assert.equal(body.get("carrier"), "GHN Simulator");
+  assert.equal(body.get("trackingNumber"), "");
 });
 
 test("GHN shipment waits for carrier confirmation and hides manual delivered action", async () => {

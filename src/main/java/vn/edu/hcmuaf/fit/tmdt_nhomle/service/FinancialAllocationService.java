@@ -52,7 +52,7 @@ public final class FinancialAllocationService {
         insertPaymentReceiptLedger(conn, orderId, paymentId);
     }
 
-    private static void insertPaymentReceiptLedger(Connection conn, long orderId, long paymentId)
+    private static void insertCustomerReceiptLedger(Connection conn, long orderId, long paymentId)
             throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_ledger
@@ -74,6 +74,11 @@ public final class FinancialAllocationService {
             ps.executeUpdate();
         }
 
+    }
+
+    private static void insertPaymentReceiptLedger(Connection conn, long orderId, long paymentId)
+            throws SQLException {
+        insertCustomerReceiptLedger(conn, orderId, paymentId);
         // Delivery charges are tracked as a clearing liability, not part of platform commission.
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_ledger
@@ -136,7 +141,7 @@ public final class FinancialAllocationService {
         BigDecimal paymentAmount;
         String currency;
         try (PreparedStatement ps = conn.prepareStatement("""
-                SELECT o.total_amount, o.currency, o.payment_status, p.payment_id,
+                SELECT o.total_amount, o.currency, o.payment_status, o.status order_status, p.payment_id,
                        p.amount, p.status, p.payment_method
                 FROM orders o
                 JOIN payments p ON p.order_id = o.order_id
@@ -147,7 +152,8 @@ public final class FinancialAllocationService {
             ps.setLong(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy khoản COD của đơn hàng.");
-                if (!"COD (thanh toán khi nhận hàng)".equals(rs.getString("payment_status"))
+                if (!java.util.Set.of("Đang giao hàng", "Đã hoàn thành").contains(rs.getString("order_status"))
+                        || !"COD (thanh toán khi nhận hàng)".equals(rs.getString("payment_status"))
                         || !"PENDING".equalsIgnoreCase(rs.getString("status"))
                         || !"COD".equalsIgnoreCase(rs.getString("payment_method"))) {
                     throw new IllegalArgumentException("Đơn COD không ở trạng thái chờ đối soát.");
@@ -162,6 +168,17 @@ public final class FinancialAllocationService {
             }
         }
 
+        if (!DeliveryFinancePolicy.allDelivered(conn, orderId, false)) {
+            throw new IllegalArgumentException("Chỉ đối soát COD sau khi tất cả kiện hàng đã giao thành công và GHN đã xác minh.");
+        }
+        boolean simulated = DeliveryFinancePolicy.containsSimulatedShipment(conn, orderId);
+        if (simulated && (!GhnSimulatorPolicy.enabled() || !DeliveryFinancePolicy.allSimulated(conn, orderId)
+                || !GhnSimulatorPolicy.isSimulatorCarrier(carrier) || !reference.startsWith("SIM-COD-"))) {
+            throw new IllegalArgumentException("Đơn mô phỏng chỉ được đối soát ở staging bằng GHN Simulator và mã SIM-COD.");
+        }
+        if (!simulated && (GhnSimulatorPolicy.isSimulatorCarrier(carrier) || reference.startsWith("SIM-COD-"))) {
+            throw new IllegalArgumentException("Không dùng tham chiếu mô phỏng cho COD thật.");
+        }
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_cod_receipts
                     (order_id, payment_id, collected_amount, currency, carrier_name,
@@ -193,6 +210,118 @@ public final class FinancialAllocationService {
             if (ps.executeUpdate() != 1) throw new IllegalArgumentException("Không thể cập nhật trạng thái thu COD.");
         }
         allocatePaidOrder(conn, orderId, paymentId);
+    }
+
+    /** Validated deposit from the existing quote/custom-print payment records. */
+    public record PrintBalance(BigDecimal deposit, BigDecimal remaining, String source, long sourcePaymentId,
+                               String transactionRef, java.sql.Timestamp paidAt) { }
+
+    public static PrintBalance findPrintBalance(Connection conn, long orderId, BigDecimal total) throws SQLException {
+        String sql = """
+                SELECT 'QUOTE' source, p.quote_payment_id payment_id, p.amount, p.zp_trans_id, p.paid_at
+                FROM quote_requests r JOIN quote_payments p ON p.quote_request_id=r.quote_request_id AND p.user_id=r.user_id
+                WHERE r.order_id=? AND r.deposit_paid_at IS NOT NULL AND p.status='PAID'
+                    AND p.amount=r.deposit_amount AND p.paid_at IS NOT NULL AND COALESCE(p.zp_trans_id,'')<>''
+                UNION ALL
+                SELECT 'CUSTOM' source, p.custom_payment_id payment_id, p.amount, p.zp_trans_id, p.paid_at
+                FROM custom_print_requests r JOIN custom_print_payments p ON p.custom_request_id=r.custom_request_id AND p.user_id=r.user_id
+                WHERE r.order_id=? AND r.deposit_paid_at IS NOT NULL AND p.status='PAID'
+                    AND p.amount=r.deposit_amount AND p.paid_at IS NOT NULL AND COALESCE(p.zp_trans_id,'')<>''
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, orderId);
+            ps.setLong(2, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                BigDecimal deposit = rs.getBigDecimal("amount");
+                if (total == null || deposit == null || deposit.signum() <= 0 || deposit.compareTo(total)>=0) return null;
+                PrintBalance result = new PrintBalance(deposit, total.subtract(deposit), rs.getString("source"),
+                        rs.getLong("payment_id"), rs.getString("zp_trans_id"), rs.getTimestamp("paid_at"));
+                return rs.next() ? null : result;
+            }
+        }
+    }
+
+    /** Staging-only: reconcile the remaining print-job amount, preserving the real deposit amount and its source. */
+    public static void recordSimulatedPrintBalance(Connection conn, long orderId, long adminUserId) throws SQLException {
+        if (!GhnSimulatorPolicy.enabled()) throw new IllegalArgumentException("Chỉ hỗ trợ đối soát phần còn lại ở staging.");
+        BigDecimal total;
+        String currency;
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT total_amount,currency,status,payment_status FROM orders WHERE order_id=? FOR UPDATE
+                """)) {
+            ps.setLong(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || !java.util.Set.of("Đang giao hàng","Đã hoàn thành").contains(rs.getString("status"))
+                        || !"Đã đặt cọc 30% (ZaloPay)".equals(rs.getString("payment_status"))) {
+                    throw new IllegalArgumentException("Đơn không ở trạng thái chờ thu phần còn lại.");
+                }
+                total = rs.getBigDecimal("total_amount");
+                currency = rs.getString("currency");
+            }
+        }
+        if (!DeliveryFinancePolicy.allSimulated(conn, orderId)) {
+            throw new IllegalArgumentException("Chỉ đối soát sau khi mọi kiện mô phỏng đã giao thành công.");
+        }
+        PrintBalance balance = findPrintBalance(conn, orderId, total);
+        if (balance == null) throw new IllegalArgumentException("Không tìm thấy đúng một giao dịch đặt cọc đã xác minh.");
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM payments WHERE order_id=? AND status='PAID' LIMIT 1")) {
+            ps.setLong(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) throw new IllegalArgumentException("Đơn đã có giao dịch thu tiền cần đối chiếu thủ công.");
+            }
+        }
+        long depositId = insertPrintPayment(conn, orderId, "ZaloPay", "ZALOPAY_DEPOSIT",
+                "PRINT-DEPOSIT-" + balance.source() + "-" + balance.sourcePaymentId(),
+                balance.transactionRef(), balance.deposit(), balance.paidAt());
+        String reference = "SIM-COD-BALANCE-" + orderId;
+        long remainderId = insertPrintPayment(conn, orderId, "COD", "COD",
+                reference, reference, balance.remaining(), new java.sql.Timestamp(System.currentTimeMillis()));
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO financial_cod_receipts(order_id,payment_id,collected_amount,currency,carrier_name,
+                    carrier_reference,received_by_user_id,received_at,note,created_at)
+                VALUES(?,?,?,?,?,?,?,NOW(),?,NOW())
+                """)) {
+            ps.setLong(1, orderId);
+            ps.setLong(2, remainderId);
+            ps.setBigDecimal(3, balance.remaining());
+            ps.setString(4, currency == null ? "VND" : currency);
+            ps.setString(5, GhnSimulatorPolicy.CARRIER);
+            ps.setString(6, reference);
+            ps.setLong(7, adminUserId);
+            ps.setString(8, "Đối soát phần còn lại mô phỏng, không có chuyển khoản thực tế.");
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE orders SET payment_status='Đã thanh toán' WHERE order_id=? AND payment_status='Đã đặt cọc 30% (ZaloPay)'")) {
+            ps.setLong(1, orderId);
+            if (ps.executeUpdate()!=1) throw new IllegalArgumentException("Đơn đã được đối soát.");
+        }
+        // Deposit receipt only; shipping clearing and seller allocation are recorded exactly once on final collection.
+        insertCustomerReceiptLedger(conn, orderId, depositId);
+        allocatePaidOrder(conn, orderId, remainderId);
+    }
+
+    private static long insertPrintPayment(Connection conn, long orderId, String method, String provider,
+            String reference, String externalReference, BigDecimal amount, java.sql.Timestamp paidAt) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO payments(order_id,payment_method,provider,provider_transaction_ref,provider_transaction_no,
+                    amount,status,paid_at,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,'PAID',?,NOW(),NOW())
+                """, java.sql.Statement.RETURN_GENERATED_KEYS)) {
+            ps.setLong(1, orderId);
+            ps.setString(2, method);
+            ps.setString(3, provider);
+            ps.setString(4, reference);
+            ps.setString(5, externalReference);
+            ps.setBigDecimal(6, amount);
+            ps.setTimestamp(7, paidAt);
+            ps.executeUpdate();
+            try (ResultSet rs = ps.getGeneratedKeys()) {
+                if (!rs.next()) throw new SQLException("Không lấy được mã giao dịch.");
+                return rs.getLong(1);
+            }
+        }
     }
 
     /** Record a successful refund for one order item, using its commission snapshot. */
@@ -524,8 +653,12 @@ public final class FinancialAllocationService {
                 || !periodStart.withDayOfMonth(1).plusMonths(1).minusDays(1).equals(periodEnd)) {
             throw new IllegalArgumentException("Kỳ quyết toán phải là một tháng dương lịch đầy đủ.");
         }
-        if (!periodEnd.isBefore(LocalDate.now())) {
+        if (!periodEnd.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")))) {
             throw new IllegalArgumentException("Chỉ được quyết toán tháng đã kết thúc.");
+        }
+        try (PreparedStatement lock = conn.prepareStatement("SELECT setting_id FROM platform_finance_settings WHERE setting_id=1 FOR UPDATE");
+             ResultSet rs = lock.executeQuery()) {
+            if (!rs.next()) throw new IllegalArgumentException("Chưa cấu hình tài chính.");
         }
         try (PreparedStatement ps = conn.prepareStatement("""
                 SELECT settlement_id FROM seller_monthly_settlements
@@ -548,19 +681,22 @@ public final class FinancialAllocationService {
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) gross_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) gross_sales,
                     COALESCE((SELECT SUM(a.commission_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) commission_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) commission_sales,
                     COALESCE((SELECT SUM(a.seller_net_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) seller_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) seller_sales,
                     COALESCE((SELECT SUM(r.refund_amount) FROM financial_refund_adjustments r
                               JOIN order_financial_allocations a ON a.allocation_id=r.allocation_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
@@ -578,7 +714,8 @@ public final class FinancialAllocationService {
                     JOIN orders o ON o.order_id=a.order_id
                     WHERE a.allocation_status='AVAILABLE'
                       AND o.status='Đã hoàn thành'
-                      AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)
+                      AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
                     GROUP BY a.shop_id, a.currency
                     UNION
                     SELECT a.shop_id, a.currency FROM financial_refund_adjustments r
@@ -635,8 +772,10 @@ public final class FinancialAllocationService {
                             UPDATE order_financial_allocations
                             SET allocation_status='SETTLED', settlement_id=?, settled_at=NOW()
                             WHERE shop_id=? AND currency=? AND allocation_status='AVAILABLE'
-                              AND created_at<DATE_ADD(?, INTERVAL 1 DAY)
-                              AND order_id IN (SELECT order_id FROM orders WHERE status='Đã hoàn thành')
+                              AND order_id IN (SELECT o.order_id FROM orders o WHERE o.status='Đã hoàn thành'
+                                  AND o.completed_at IS NOT NULL
+                                  AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED')))
+                              AND GREATEST(created_at, COALESCE((SELECT o.completed_at FROM orders o WHERE o.order_id=order_financial_allocations.order_id), '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
                             """)) {
                         update.setLong(1, settlementId);
                         update.setLong(2, shopId);
@@ -683,6 +822,21 @@ public final class FinancialAllocationService {
                 if (netAmount == null || netAmount.signum() <= 0) {
                     throw new IllegalArgumentException("Số tiền phải trả không dương; cần đối soát số dư trước khi chi.");
                 }
+            }
+        }
+        try (PreparedStatement hold = conn.prepareStatement("""
+                SELECT 1 FROM order_financial_allocations a
+                JOIN orders o ON o.order_id=a.order_id
+                WHERE a.settlement_id=? AND (
+                    o.status<>'Đã hoàn thành'
+                    OR EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                    OR EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                        AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                ) LIMIT 1
+                """)) {
+            hold.setLong(1, settlementId);
+            try (ResultSet rs = hold.executeQuery()) {
+                if (rs.next()) throw new IllegalArgumentException("Kỳ chi có đơn đang khiếu nại/đổi trả hoặc chưa hoàn tất; cần xử lý trước.");
             }
         }
         try (PreparedStatement ps = conn.prepareStatement("""
