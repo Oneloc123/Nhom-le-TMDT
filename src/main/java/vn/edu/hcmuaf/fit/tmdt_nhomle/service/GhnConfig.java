@@ -24,22 +24,16 @@ public final class GhnConfig {
     public static Credentials tracking() { return resolve(System::getenv, "TRACKING"); }
 
     static Credentials resolve(Function<String,String> env, String scope) {
-        String prefix = "GHN_" + scope + "_";
-        String scopedToken = value(env, prefix+"TOKEN");
-        String scopedShop = value(env, prefix+"SHOP_ID");
         String commonEnvironment = value(env, "GHN_ENV");
-        String scopedEnvironment = value(env, prefix+"ENV");
-        String environment = scopedEnvironment.isEmpty() ? commonEnvironment : scopedEnvironment;
+        String environment;
+        // One dedicated GHN account for preview, polling and webhook verification.
+        // Ignore retired common credentials; never combine credentials across accounts.
+        String token = value(env,"GHN_CHECKOUT_TOKEN");
+        String shop = value(env,"GHN_CHECKOUT_SHOP_ID");
+        String checkoutEnvironment = value(env,"GHN_CHECKOUT_ENV");
+        environment = checkoutEnvironment.isEmpty() ? commonEnvironment : checkoutEnvironment;
         environment = environment.isEmpty() ? "staging" : environment.toLowerCase(Locale.ROOT);
-        // Checkout has its own account. Never fall back to the tracking/shared credentials.
-        // An incomplete scoped pair must not silently mix with another account.
-        if ("CHECKOUT".equals(scope) || !scopedToken.isEmpty() || !scopedShop.isEmpty() || !scopedEnvironment.isEmpty())
-            return new Credentials(scopedToken, scopedShop, environment);
-
-        String token = value(env,"GHN_TOKEN"), shop = value(env,"GHN_SHOP_ID");
-        if (!token.isEmpty() || !shop.isEmpty()) return new Credentials(token,shop,environment);
-        // Compatibility for deployments that still use the original variable names.
-        return new Credentials(value(env,"GHN_KEY"),value(env,"GHN_SHOPID"),environment);
+        return new Credentials(token,shop,environment);
     }
 
     private static String value(Function<String,String> env, String key) {
