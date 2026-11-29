@@ -37,6 +37,31 @@ public final class GhnShippingService {
         var config = GhnConfig.checkout();
         if (!config.configured()) throw new ShippingUnavailable("Chưa cấu hình GHN tính phí: kiểm tra cặp token và ShopId của checkout.");
         String token = config.token(), shopId = config.shopId(), host = config.host();
+        Map<String, Object> parcel = parcel(config,name,phone,address,province,district,ward);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(host + PREVIEW_PATH))
+                .timeout(Duration.ofSeconds(6))
+                .header("Content-Type", "application/json")
+                .header("Token", token)
+                .header("ShopId", shopId)
+                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(parcel))).build();
+        try {
+            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+            if (response.statusCode() != 200) throw previewFailure("PREVIEW", response.statusCode(), response.body());
+            try {
+                return readQuote(response.body());
+            } catch (ShippingUnavailable ex) {
+                throw previewFailure("PREVIEW", 200, response.body());
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new ShippingUnavailable(UNAVAILABLE);
+        } catch (IOException error) {
+            throw new ShippingUnavailable(UNAVAILABLE);
+        }
+    }
+
+    private static Map<String,Object> parcel(GhnConfig.Credentials config, String name, String phone,
+            String address, String province, String district, String ward) {
         boolean twoLevelAddress = district == null || district.isBlank();
         Map<String, Object> parcel = new LinkedHashMap<>();
         // Default to the warehouse registered on this exact checkout ShopId.
@@ -69,25 +94,53 @@ public final class GhnShippingService {
         parcel.put("payment_type_id", 2);
         parcel.put("required_note", "KHONGCHOXEMHANG");
 
-        HttpRequest request = HttpRequest.newBuilder(URI.create(host + PREVIEW_PATH))
-                .timeout(Duration.ofSeconds(6))
-                .header("Content-Type", "application/json")
-                .header("Token", token)
-                .header("ShopId", shopId)
-                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(parcel))).build();
+        return parcel;
+    }
+
+    public record CreatedShipment(String orderCode, java.time.LocalDateTime eta) {}
+
+    /** Staging-only automatic creation. The same client code is reused after a timeout or DB rollback. */
+    public static CreatedShipment createShipment(String clientCode, String name, String phone, String address,
+            String province, String district, String ward, int codAmount) {
+        var config = GhnConfig.checkout();
+        if (!config.configured() || !"staging".equals(config.environment())
+                || !"staging".equalsIgnoreCase(System.getenv("GHN_ENV"))) {
+            throw new IllegalArgumentException("Tạo vận đơn tự động chỉ được bật với GHN staging và cấu hình hợp lệ.");
+        }
+        if (name == null || name.isBlank() || phone == null || phone.isBlank() || address == null || address.isBlank()
+                || province == null || province.isBlank() || ward == null || ward.isBlank())
+            throw new IllegalArgumentException("Thiếu thông tin nhận hàng đã lưu của đơn.");
+        if (clientCode == null || !clientCode.matches("[A-Za-z0-9-]{1,50}") || codAmount < 0 || codAmount > 50_000_000)
+            throw new IllegalArgumentException("Mã đơn hoặc số tiền thu hộ không hợp lệ.");
+        var payload = parcel(config,name,phone,address,province,district,ward);
+        payload.put("client_order_code",clientCode);
+        payload.put("cod_amount",codAmount);
+        // PrintKraft total already includes shipping; never charge the recipient a second carrier fee.
+        payload.put("payment_type_id",1);
+        var req = HttpRequest.newBuilder(URI.create(config.host()+"/shiip/public-api/v2/shipping-order/create"))
+                .timeout(Duration.ofSeconds(12)).header("Token",config.token()).header("ShopId",config.shopId())
+                .header("Content-Type","application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(payload))).build();
         try {
-            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
-            if (response.statusCode() != 200) throw previewFailure("PREVIEW", response.statusCode(), response.body());
-            try {
-                return readQuote(response.body());
-            } catch (ShippingUnavailable ex) {
-                throw previewFailure("PREVIEW", 200, response.body());
-            }
-        } catch (InterruptedException error) {
+            var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+            if (response.statusCode()!=200) throw previewFailure("CREATE",response.statusCode(),response.body());
+            var root = JsonParser.parseString(response.body()).getAsJsonObject();
+            if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonObject())
+                throw previewFailure("CREATE",response.statusCode(),response.body());
+            var data = root.getAsJsonObject("data");
+            String code = jsonString(data,"order_code");
+            if (code.isBlank() || code.length()>120 || GhnSimulatorPolicy.isSimulatorCode(code))
+                throw new ShippingUnavailable("GHN chưa trả mã vận đơn. Thử lại cùng phương thức GHN tự động.");
+            java.time.LocalDateTime eta = null;
+            try { eta = java.time.OffsetDateTime.parse(jsonString(data,"expected_delivery_time"))
+                    .atZoneSameInstant(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime(); }
+            catch (java.time.DateTimeException ignored) {}
+            return new CreatedShipment(code,eta);
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ShippingUnavailable(UNAVAILABLE);
-        } catch (IOException error) {
-            throw new ShippingUnavailable(UNAVAILABLE);
+            throw new ShippingUnavailable("Chưa xác định kết quả tạo vận đơn GHN. Thử lại cùng phương thức GHN tự động.");
+        } catch (IOException | com.google.gson.JsonParseException | IllegalStateException e) {
+            throw new ShippingUnavailable("Chưa xác định kết quả tạo vận đơn GHN. Thử lại cùng phương thức GHN tự động.");
         }
     }
 
@@ -178,6 +231,8 @@ public final class GhnShippingService {
             category="PHONE"; error=new IllegalArgumentException("GHN không chấp nhận số điện thoại người gửi hoặc người nhận. Kiểm tra số điện thoại thật, hợp lệ.");
         } else if ("ROUTE_NOT_FOUND_SERVICE".equals(code) || "SERVICE_NOT_FOUND_CONFIG_FEE".equals(code) || message.contains("route not found") || message.contains("config fee")) {
             category="ROUTE"; error=new IllegalArgumentException("GHN chưa có tuyến hoặc bảng phí cho địa chỉ lấy/giao hàng và dịch vụ đã chọn.");
+        } else if ("WAREHOUSE_NOT_FOUND".equals(code)) {
+            category="WAREHOUSE"; error=new ShippingUnavailable("GHN không tìm thấy kho lấy hàng của shop.");
         } else if (code.contains("WARD") || code.contains("DISTRICT") || code.contains("PROVINCE") || message.contains("ward") || message.contains("district") || message.contains("province") || message.contains("địa chỉ")) {
             category="ADDRESS"; error=new IllegalArgumentException(UNSUPPORTED);
         } else if (httpStatus==400 || httpStatus==422) {
