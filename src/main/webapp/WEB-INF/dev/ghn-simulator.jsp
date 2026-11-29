@@ -36,8 +36,8 @@
     <c:if test="${empty shipments}"><div class="card">Chưa có vận đơn mô phỏng. Tại Workshop nhập đơn vị vận chuyển GHN Simulator và bàn giao kiện hàng.</div></c:if>
     <c:forEach var="s" items="${shipments}">
         <article class="card">
-            <div class="top"><h3>Đơn <c:out value="${s.order_code}"/> · <c:out value="${s.shop_name}"/></h3><span class="state"><c:out value="${s.status}"/></span></div>
-            <p class="code"><c:out value="${s.tracking_number}"/></p>
+            <div class="top"><h3>Mã đơn: <c:out value="${s.order_code}"/> · <c:out value="${s.shop_name}"/></h3><span class="state"><c:out value="${s.status}"/></span></div>
+            <p>Mã vận đơn: <span class="code"><c:out value="${s.tracking_number}"/></span></p>
             <p>Trạng thái hãng: <c:out value="${empty s.carrier_status_code ? 'Chờ lấy hàng' : s.carrier_status_code}"/> · Khách nhận hàng: <c:out value="${s.receipt_status}"/></p>
             <c:if test="${not empty s.receipt_deadline_at}"><p>Hạn xác nhận: <c:out value="${s.receipt_deadline_at}"/></p></c:if>
             <c:if test="${not empty s.actions}">
@@ -55,7 +55,7 @@
     <c:if test="${empty codOrders}"><div class="card">Không có đơn COD mô phỏng đủ điều kiện hoặc chưa đối soát.</div></c:if>
     <c:forEach var="cod" items="${codOrders}">
         <article class="card">
-            <div class="top"><h3>Đơn <c:out value="${cod.orderCode}"/></h3><strong><c:out value="${cod.amount}"/> VND</strong></div>
+            <div class="top"><h3>Mã đơn: <c:out value="${cod.orderCode}"/></h3><strong><c:out value="${cod.amount}"/> VND</strong></div>
             <c:if test="${cod.printBalance}"><p>Đã đặt cọc: <c:out value="${cod.deposit}"/> VND · Số tiền còn lại cần đối soát ở trên.</p></c:if>
             <form method="post" class="actions" action="${pageContext.request.contextPath}/admin/ghn-simulator">
                 <input type="hidden" name="csrfToken" value="<c:out value='${csrfToken}'/>">
@@ -65,9 +65,9 @@
         </article>
     </c:forEach>
     <h2>Nhật ký sự kiện mô phỏng</h2>
-    <div class="card scroll"><table><thead><tr><th>Mã vận đơn</th><th>Trạng thái</th><th>Kết quả</th><th>Chi tiết</th><th>Thời điểm</th></tr></thead><tbody>
-        <c:forEach var="e" items="${events}"><tr><td><c:out value="${e.provider_order_code}"/></td><td><c:out value="${e.external_status}"/></td><td><c:out value="${e.processing_status}"/></td><td><c:out value="${e.error_message}"/></td><td><c:out value="${e.received_at}"/></td></tr></c:forEach>
-        <c:if test="${empty events}"><tr><td colspan="5">Chưa có sự kiện.</td></tr></c:if>
+    <div class="card scroll"><table><thead><tr><th>Mã đơn hàng</th><th>Mã vận đơn</th><th>Trạng thái</th><th>Kết quả</th><th>Chi tiết</th><th>Thời điểm</th></tr></thead><tbody>
+        <c:forEach var="e" items="${events}"><tr><td><c:out value="${empty e.order_code ? 'Chưa khớp đơn' : e.order_code}"/></td><td><c:out value="${e.provider_order_code}"/></td><td><c:out value="${e.external_status}"/></td><td><c:out value="${e.processing_status}"/></td><td><c:out value="${e.error_message}"/></td><td><c:out value="${e.received_at}"/></td></tr></c:forEach>
+        <c:if test="${empty events}"><tr><td colspan="6">Chưa có sự kiện.</td></tr></c:if>
     </tbody></table></div>
 </main>
 </body>
