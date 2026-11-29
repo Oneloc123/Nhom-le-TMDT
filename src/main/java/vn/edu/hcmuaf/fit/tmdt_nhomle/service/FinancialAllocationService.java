@@ -565,21 +565,21 @@ public final class FinancialAllocationService {
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
                                 AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
-                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) gross_sales,
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) gross_sales,
                     COALESCE((SELECT SUM(a.commission_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
                                 AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
-                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) commission_sales,
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) commission_sales,
                     COALESCE((SELECT SUM(a.seller_net_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
                                 AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
-                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) seller_sales,
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))),0) seller_sales,
                     COALESCE((SELECT SUM(r.refund_amount) FROM financial_refund_adjustments r
                               JOIN order_financial_allocations a ON a.allocation_id=r.allocation_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
@@ -598,7 +598,7 @@ public final class FinancialAllocationService {
                     WHERE a.allocation_status='AVAILABLE'
                       AND o.status='Đã hoàn thành'
                       AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
-                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
                     GROUP BY a.shop_id, a.currency
                     UNION
                     SELECT a.shop_id, a.currency FROM financial_refund_adjustments r
@@ -657,7 +657,7 @@ public final class FinancialAllocationService {
                             WHERE shop_id=? AND currency=? AND allocation_status='AVAILABLE'
                               AND order_id IN (SELECT o.order_id FROM orders o WHERE o.status='Đã hoàn thành'
                                   AND o.completed_at IS NOT NULL
-                                  AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')))
+                                  AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')) AND NOT EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED')))
                               AND GREATEST(created_at, COALESCE((SELECT o.completed_at FROM orders o WHERE o.order_id=order_financial_allocations.order_id), '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
                             """)) {
                         update.setLong(1, settlementId);
@@ -705,6 +705,21 @@ public final class FinancialAllocationService {
                 if (netAmount == null || netAmount.signum() <= 0) {
                     throw new IllegalArgumentException("Số tiền phải trả không dương; cần đối soát số dư trước khi chi.");
                 }
+            }
+        }
+        try (PreparedStatement hold = conn.prepareStatement("""
+                SELECT 1 FROM order_financial_allocations a
+                JOIN orders o ON o.order_id=a.order_id
+                WHERE a.settlement_id=? AND (
+                    o.status<>'Đã hoàn thành'
+                    OR EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                    OR EXISTS (SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                        AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                ) LIMIT 1
+                """)) {
+            hold.setLong(1, settlementId);
+            try (ResultSet rs = hold.executeQuery()) {
+                if (rs.next()) throw new IllegalArgumentException("Kỳ chi có đơn đang khiếu nại/đổi trả hoặc chưa hoàn tất; cần xử lý trước.");
             }
         }
         try (PreparedStatement ps = conn.prepareStatement("""
