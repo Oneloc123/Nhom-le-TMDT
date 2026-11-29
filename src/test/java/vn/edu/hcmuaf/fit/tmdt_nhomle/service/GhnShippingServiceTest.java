@@ -71,4 +71,34 @@ class GhnShippingServiceTest {
                 """);
         org.junit.jupiter.api.Assertions.assertTrue(noRoute.getMessage().contains("tuyến"));
     }
+    @Test
+    void createdOrderMustHaveCarrierIssuedCodeAndVietnamEta() {
+        var result=GhnShippingService.readCreatedShipment("""
+                {"code":200,"data":{"order_code":"LADFYR","expected_delivery_time":"2026-12-01T16:59:59Z"}}
+                """);
+        assertEquals("LADFYR",result.orderCode());
+        assertEquals(java.time.LocalDateTime.of(2026,12,1,23,59,59),result.eta());
+        assertThrows(GhnShippingService.ShippingUnavailable.class,
+                () -> GhnShippingService.readCreatedShipment("{\"code\":200,\"data\":{}}"));
+        assertThrows(GhnShippingService.ShippingUnavailable.class,
+                () -> GhnShippingService.readCreatedShipment("{\"code\":200,\"data\":{\"order_code\":\"PKSIM-TEST\"}}"));
+    }
+
+    @Test
+    void clientCodeIsStableAcrossRetriesAndDistinctForEachShopAndOrder() {
+        String code=GhnShippingService.clientOrderCode("PK-DEMO-001",5);
+        assertEquals(code,GhnShippingService.clientOrderCode("PK-DEMO-001",5));
+        org.junit.jupiter.api.Assertions.assertNotEquals(code,GhnShippingService.clientOrderCode("PK-DEMO-002",5));
+        org.junit.jupiter.api.Assertions.assertNotEquals(code,GhnShippingService.clientOrderCode("PK-DEMO-001",6));
+        org.junit.jupiter.api.Assertions.assertTrue(code.length()<=50);
+    }
+
+    @Test
+    void codIsExactVndAndWithinCarrierLimits() {
+        assertEquals(0,GhnShippingService.codAmount(BigDecimal.ZERO));
+        assertEquals(20900,GhnShippingService.codAmount(new BigDecimal("20900.00")));
+        assertThrows(IllegalArgumentException.class,()->GhnShippingService.codAmount(new BigDecimal("1.50")));
+        assertThrows(IllegalArgumentException.class,()->GhnShippingService.codAmount(new BigDecimal("50000001")));
+        assertThrows(IllegalArgumentException.class,()->GhnShippingService.codAmount(new BigDecimal("-1")));
+    }
 }
