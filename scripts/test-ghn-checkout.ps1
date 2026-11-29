@@ -14,21 +14,17 @@ function EnvValue($name) { ([string][Environment]::GetEnvironmentVariable($name)
 $token = EnvValue 'GHN_CHECKOUT_TOKEN'
 $shop = EnvValue 'GHN_CHECKOUT_SHOP_ID'
 $scopedEnv = EnvValue 'GHN_CHECKOUT_ENV'
-if (-not $token -and -not $shop -and -not $scopedEnv) {
-    $token = EnvValue 'GHN_TOKEN'
-    $shop = EnvValue 'GHN_SHOP_ID'
-    if (-not $token -and -not $shop) {
-        $token = EnvValue 'GHN_KEY'
-        $shop = EnvValue 'GHN_SHOPID'
-    }
+# Checkout must never use GHN_TOKEN / GHN_SHOP_ID (tracking account).
+if (([bool]$token) -ne ([bool]$shop)) {
+    throw 'Incomplete GHN_CHECKOUT_TOKEN / GHN_CHECKOUT_SHOP_ID pair. Set both or clear both to enter them locally.'
 }
 if (-not $token) {
-    $secure = Read-Host 'GHN API token (hidden; local only)' -AsSecureString
+    $secure = Read-Host 'GHN CHECKOUT API token (hidden; local only)' -AsSecureString
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr).Trim() }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
-if (-not $shop) { $shop = (Read-Host 'GHN Shop ID matching this token').Trim() }
+if (-not $shop) { $shop = (Read-Host 'GHN CHECKOUT Shop ID matching this token').Trim() }
 if (-not $Environment) {
     $resolvedEnvironment = $scopedEnv
     if (-not $resolvedEnvironment) { $resolvedEnvironment = EnvValue 'GHN_ENV' }
@@ -111,7 +107,7 @@ Write-Host "Environment: $Environment; Shop ID: $shop; token configured (hidden)
 $shops = Call-Ghn '1 SHOP LIST' "$gateway/shiip/public-api/v2/shop/all?offset=0&limit=100" 'GET' $null @{Token=$token}
 if ($null -eq $shops) { return }
 $selected = @($shops.shops | Where-Object { [string]$_._id -eq $shop })
-if ($selected.Count -eq 0) { Write-Host 'Shop ID not found in first 100 shops for this token; verify account or pagination.' -ForegroundColor Yellow }
+if ($selected.Count -eq 0) { Write-Host 'Checkout Shop ID not found in first 100 shops for this token; verify environment, account or pagination. Stopping diagnosis.' -ForegroundColor Red; return }
 else { Write-Host "Shop matched. Status=$($selected[0].status); pickup district ID=$($selected[0].district_id); pickup ward configured=$([bool]$selected[0].ward_code)" }
 $provinces = Call-Ghn '2 PROVINCE CATALOG' "$gateway/shiip/public-api/v3/master-data/province/all?offset=0&limit=200"
 if ($null -eq $provinces) { return }
