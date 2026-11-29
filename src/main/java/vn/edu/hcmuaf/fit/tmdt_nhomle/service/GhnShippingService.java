@@ -167,7 +167,7 @@ public final class GhnShippingService {
         return new ShippingQuote(fee, eta);
     }
 
-    static final class ShippingUnavailable extends RuntimeException {
+    public static final class ShippingUnavailable extends RuntimeException {
         ShippingUnavailable(String message) {
             super(message);
         }
