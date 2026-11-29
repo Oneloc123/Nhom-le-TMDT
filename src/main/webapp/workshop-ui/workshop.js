@@ -1035,7 +1035,7 @@ function modalMarkup() {
           || String(item.paymentStatus || "").includes("Đã đặt cọc"));
   const etaValue = String(item.estimatedDeliveryAt || "").slice(0, 10);
   const etaInput = item.customPrintTechnology
-      ? '<label>Ngày dự kiến hoàn thành<input type="date" name="estimatedDeliveryDate" value="' + esc(etaValue) + '"><small>Để trống nếu không cần thay đổi ngày.</small></label>'
+      ? '<label>Ngày giao hàng dự kiến<input type="date" name="estimatedDeliveryDate" value="' + esc(etaValue) + '"><small>Để trống nếu không cần thay đổi ngày.</small></label>'
       : "";
   const latestUpdate = (item.productionUpdates || []).slice(-1)[0];
   const currentStage = latestUpdate?.stage || null;
