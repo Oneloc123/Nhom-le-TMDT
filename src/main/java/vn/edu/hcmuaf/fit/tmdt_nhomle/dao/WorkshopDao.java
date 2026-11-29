@@ -990,6 +990,24 @@ public final class WorkshopDao {
                             && !OrderStatus.SHIPPED.equals(currentStatus)) {
                         throw new IllegalArgumentException("Chỉ đơn hàng đang xử lý hoặc đang giao hàng mới có thể bàn giao kiện tiếp theo.");
                     }
+                    // A parcel contains all lines owned by this workshop. Do not ship unfinished lines.
+                    try (PreparedStatement ready = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM order_items oi WHERE oi.order_id=? AND oi.shop_id=?"
+                            + " AND COALESCE(oi.status,'')<>? AND NOT EXISTS ("
+                            + "SELECT 1 FROM production_updates pu WHERE pu.order_item_id=oi.order_item_id"
+                            + " AND pu.shop_id=oi.shop_id AND pu.stage='READY_FOR_SHIPPING' AND pu.progress_percent=100"
+                            + " AND NOT EXISTS (SELECT 1 FROM production_updates newer"
+                            + " WHERE newer.order_item_id=pu.order_item_id AND newer.shop_id=pu.shop_id"
+                            + " AND (newer.created_at>pu.created_at OR (newer.created_at=pu.created_at"
+                            + " AND newer.production_update_id>pu.production_update_id))))")) {
+                        ready.setLong(1, orderId);
+                        ready.setLong(2, shopId);
+                        ready.setString(3, OrderStatus.SHIPPED);
+                        try (ResultSet rs = ready.executeQuery()) {
+                            if (rs.next() && rs.getLong(1)>0)
+                                throw new IllegalArgumentException("Tất cả sản phẩm của xưởng trong đơn phải sẵn sàng giao trước khi bàn giao.");
+                        }
+                    }
                     String effectiveCarrier = carrier.isEmpty()
                             ? (GhnSimulatorPolicy.enabled() ? GhnSimulatorPolicy.CARRIER : "PrintKraft Express")
                             : carrier;
