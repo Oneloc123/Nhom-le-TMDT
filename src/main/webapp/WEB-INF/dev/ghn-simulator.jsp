@@ -30,7 +30,8 @@
 <main>
     <div class="notice"><strong>STAGING / DEV ONLY.</strong> Chỉ tác động vận đơn PKSIM. Không gửi yêu cầu tạo đơn hoặc cập nhật vận đơn GHN thật.</div>
     <c:if test="${param.result eq 'PROCESSED'}"><div class="notice success">Đã xử lý sự kiện mô phỏng. Kiểm tra trạng thái khách hàng.</div></c:if>
-    <c:if test="${not empty param.result and param.result ne 'PROCESSED'}"><div class="notice">Kết quả: <c:out value="${param.result}"/>. Xem nhật ký bên dưới; nếu bấm quá nhanh, thử lại sau một giây.</div></c:if>
+    <c:if test="${param.result eq 'COD_REMITTED'}"><div class="notice success">Đã ghi nhận chuyển COD mô phỏng về PrintKraft. Không có giao dịch tiền thật.</div></c:if>
+    <c:if test="${not empty param.result and param.result ne 'PROCESSED' and param.result ne 'COD_REMITTED'}"><div class="notice">Kết quả: <c:out value="${param.result}"/>. Xem nhật ký bên dưới; nếu bấm quá nhanh, thử lại sau một giây.</div></c:if>
     <div class="top"><h2>Vận đơn đã bàn giao</h2><a class="refresh" href="${pageContext.request.contextPath}/admin/ghn-simulator">Tải lại</a></div>
     <c:if test="${empty shipments}"><div class="card">Chưa có vận đơn mô phỏng. Tại Workshop nhập đơn vị vận chuyển GHN Simulator và bàn giao kiện hàng.</div></c:if>
     <c:forEach var="s" items="${shipments}">
@@ -47,6 +48,19 @@
                 </form>
             </c:if>
             <c:if test="${empty s.actions}"><p>Không có bước tiếp theo cho vận đơn này.</p></c:if>
+        </article>
+    </c:forEach>
+    <div class="top"><h2>Chuyển tiền COD mô phỏng</h2><a class="refresh" href="${pageContext.request.contextPath}/admin/finance/cod">Đối soát tài chính</a></div>
+    <p>Chỉ xuất hiện khi toàn bộ kiện hàng mô phỏng của đơn đã giao thành công. Thao tác này mô phỏng hãng vận chuyển chuyển đủ tiền COD về PrintKraft; không thực hiện chuyển khoản.</p>
+    <c:if test="${empty codOrders}"><div class="card">Không có đơn COD mô phỏng đủ điều kiện hoặc chưa đối soát.</div></c:if>
+    <c:forEach var="cod" items="${codOrders}">
+        <article class="card">
+            <div class="top"><h3>Đơn <c:out value="${cod.orderCode}"/></h3><strong><c:out value="${cod.amount}"/> VND</strong></div>
+            <form method="post" class="actions" action="${pageContext.request.contextPath}/admin/ghn-simulator">
+                <input type="hidden" name="csrfToken" value="<c:out value='${csrfToken}'/>">
+                <input type="hidden" name="orderId" value="<c:out value='${cod.orderId}'/>">
+                <button type="submit" name="action" value="remitCod">Mô phỏng chuyển COD về PrintKraft</button>
+            </form>
         </article>
     </c:forEach>
     <h2>Nhật ký sự kiện mô phỏng</h2>
