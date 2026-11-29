@@ -8,7 +8,6 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.model.Product;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.ShopOffer;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.util.Json;
 
-import java.math.BigDecimal;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,10 +17,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Read-only business context for the hybrid chatbot.
- * All customer-specific queries are scoped to the authenticated user.
- */
 final class ChatbotDataService {
     private static final Pattern ORDER_CODE = Pattern.compile("(?i)\\bPK-\\d{8}-\\d{6}\\b");
     private static final Set<String> STOP_WORDS = Set.of(
@@ -35,53 +30,52 @@ final class ChatbotDataService {
     private ChatbotDataService() { }
 
     static Context build(String question, Long userId) {
-        String normalized = ChatbotService.normalize(question);
+        return build(question, userId, ChatbotService.answerFaq(question));
+    }
+
+    static Context build(String question, Long userId, ChatbotService.Answer faq) {
+        String normalized = ChatbotOrderQuery.understood(question);
         Map<String, Object> facts = new LinkedHashMap<>();
         List<ChatbotService.Action> actions = new ArrayList<>();
+        String faqIntent = faq != null ? faq.intent() : "fallback";
         String intent = "faq";
 
-        ChatbotService.Answer faq = ChatbotService.answerFaq(question);
-        if (!faq.fallback()) {
+        if (faq != null && !faq.fallback()) {
             facts.put("faqGuidance", faq.text());
-            intent = faq.intent();
+            intent = faqIntent;
             actions.addAll(faq.actions());
         }
 
-        if (isProductQuestion(normalized)) {
-            intent = "product";
-            String query = productQuery(normalized);
-            List<Map<String, Object>> products = new ArrayList<>();
-            {
-                for (Product product : ProductDao.search(
-                        new ProductDao.SearchCriteria(query.isBlank() ? null : query, null, null, null, null, "rating"), 1, 5)) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("name", product.getName());
-                    item.put("category", product.getCategoryName());
-                    item.put("description", safe(product.getDescription(), 350));
-                    item.put("rating", product.getRating());
-                    item.put("reviewCount", product.getReviewCount());
-                    List<Map<String, Object>> offers = new ArrayList<>();
-                    for (ShopOffer offer : product.getOffers()) {
-                        Map<String, Object> offerData = new LinkedHashMap<>();
-                        offerData.put("shop", offer.getShopName());
-                        offerData.put("price", offer.getUnitPrice());
-                        offerData.put("material", offer.getMaterial());
-                        offerData.put("printingMethod", offer.getPrintingMethod());
-                        offerData.put("minimumQuantity", offer.getMinimumQuantity());
-                        offerData.put("productionDays", offer.getProductionDays());
-                        offerData.put("stockStatus", offer.getStockStatus());
-                        offers.add(offerData);
-                    }
-                    item.put("offers", offers);
-                    products.add(item);
-                }
+        if ("products_most_viewed".equals(faqIntent)) {
+            intent = "products_most_viewed";
+            facts.put("mostViewedProducts", toProductFacts(ProductDao.getMostViewed(4), actions));
+            actions.add(new ChatbotService.Action("Xem tất cả sản phẩm", "/products"));
+        } else if ("products_bestseller".equals(faqIntent)) {
+            intent = "products_bestseller";
+            facts.put("bestsellerProducts", toProductFacts(ProductDao.getBestsellers(4), actions));
+            actions.add(new ChatbotService.Action("Xem tất cả sản phẩm", "/products"));
+        } else if ("products_trending".equals(faqIntent)) {
+            intent = "products_trending";
+            facts.put("trendingProducts", toProductFacts(ProductDao.getTrending(4), actions));
+            actions.add(new ChatbotService.Action("Xem tất cả sản phẩm", "/products"));
+        } else if ("products".equals(faqIntent) || ("fallback".equals(faqIntent) && isProductQuestion(normalized))) {
+            intent = "products";
+            ChatbotService.PriceRange range = ChatbotService.parsePriceRange(normalized);
+            String query = ChatbotService.extractProductQuery(range.cleanedText());
+            String sort = ChatbotCatalogSearch.detectSortPreference(normalized);
+            List<Product> found = ChatbotCatalogSearch.searchProducts(
+                    query, range.minPrice(), range.maxPrice(), sort, 4);
+            if (found.isEmpty() && !query.isBlank()) {
+                found = ProductDao.search(
+                        new ProductDao.SearchCriteria(query, null, range.minPrice(), range.maxPrice(), null, sort),
+                        1, 4);
             }
-            facts.put("matchingProducts", products);
+            facts.put("matchingProducts", toProductFacts(found, actions));
             actions.add(new ChatbotService.Action("Xem tất cả sản phẩm", "/products"));
         }
 
-        if (isOrderQuestion(normalized)) {
-            intent = "order";
+        if (ChatbotOrderQuery.isLookup(question)) {
+            intent = "order_tracking";
             if (userId == null) {
                 facts.put("orderLookup", "Khách chưa đăng nhập. Yêu cầu đăng nhập để xem đơn hàng cá nhân.");
                 actions.add(new ChatbotService.Action("Đăng nhập", "/login"));
@@ -97,16 +91,18 @@ final class ChatbotDataService {
                     }
                 } else {
                     List<Map<String, Object>> orders = new ArrayList<>();
-                    for (Order order : OrderDao.listByUser(userId, 1, 5)) {
+                    var filter = ChatbotOrderQuery.parse(question);
+                    for (Order order : OrderDao.listByUser(userId, 1, 5, filter)) {
                         orders.add(orderFacts(order));
                     }
-                    facts.put("recentOrders", orders);
+                    facts.put("requestedOrderFilter", ChatbotOrderQuery.description(filter));
+                    facts.put("matchingOrders", orders);
                     actions.add(new ChatbotService.Action("Mở lịch sử đơn hàng", "/purchase-history"));
                 }
             }
         }
 
-        if (isSupportQuestion(normalized)) {
+        if ("human_support".equals(faqIntent) || "return_refund".equals(faqIntent) || isSupportQuestion(normalized)) {
             intent = "support";
             if (userId == null) {
                 facts.put("supportTickets", "Khách chưa đăng nhập. Cần đăng nhập để xem ticket cá nhân.");
@@ -133,6 +129,34 @@ final class ChatbotDataService {
         }
 
         return new Context(intent, Json.stringify(facts), List.copyOf(actions));
+    }
+
+    private static List<Map<String, Object>> toProductFacts(List<Product> found, List<ChatbotService.Action> actions) {
+        List<Map<String, Object>> products = new ArrayList<>();
+        for (Product product : found) {
+            actions.add(new ChatbotService.Action(product.getName(), "/product-detail?id=" + product.getId()));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", product.getName());
+            item.put("category", product.getCategoryName());
+            item.put("description", safe(product.getDescription(), 350));
+            item.put("rating", product.getRating());
+            item.put("reviewCount", product.getReviewCount());
+            List<Map<String, Object>> offers = new ArrayList<>();
+            for (ShopOffer offer : product.getOffers()) {
+                Map<String, Object> offerData = new LinkedHashMap<>();
+                offerData.put("shop", offer.getShopName());
+                offerData.put("price", offer.getUnitPrice());
+                offerData.put("material", offer.getMaterial());
+                offerData.put("printingMethod", offer.getPrintingMethod());
+                offerData.put("minimumQuantity", offer.getMinimumQuantity());
+                offerData.put("productionDays", offer.getProductionDays());
+                offerData.put("stockStatus", offer.getStockStatus());
+                offers.add(offerData);
+            }
+            item.put("offers", offers);
+            products.add(item);
+        }
+        return products;
     }
 
     private static Map<String, Object> orderFacts(Order order) {
