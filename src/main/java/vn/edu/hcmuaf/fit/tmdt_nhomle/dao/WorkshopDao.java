@@ -1172,7 +1172,10 @@ public final class WorkshopDao {
                         if (!tracking.isEmpty()) throw new IllegalArgumentException("Không nhập mã vận đơn khi chọn GHN tự động.");
                         if (shipmentId > 0 && !"PREPARING".equals(normalizedExistingShipmentStatus))
                             throw new IllegalArgumentException("Không tự tạo vận đơn thay thế kiện đã tồn tại. Liên hệ Admin.");
-                        created = createGhnForOrder(conn, orderId, shopId, orderCode);
+                        try { created = createGhnForOrder(conn, orderId, shopId, orderCode); }
+                        catch (GhnShippingService.ShippingUnavailable e) {
+                            throw new IllegalArgumentException(e.getMessage(), e);
+                        }
                         effectiveTracking = created.orderCode();
                     }
                     if (shipmentId > 0) {
