@@ -1187,3 +1187,33 @@ body { color: var(--ink); font-family: Inter, "Segoe UI", Arial, sans-serif; fon
   .modal-actions .button { flex: 1 1 auto; }
   .workflow-steps li { padding: 10px; }
 }
+
+/* Dedicated finance operating guide */
+.finance-guide { font-size: 13px; line-height: 1.65; }
+.finance-guide-intro { background: #f5f4ff; border: 1px solid #e0dcf7; border-radius: 14px; padding: 20px; }
+.finance-guide h2 { margin: 0 0 8px; font-size: 18px; color: var(--ink); }
+.finance-guide-flow, .finance-guide-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 12px; }
+.finance-guide-flow article, .finance-guide-metrics article { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.finance-guide-flow article span { display: inline-grid; place-items:center; width: 30px; height: 30px; color:#5548b8; background:#efedff; border-radius:8px; margin-right:8px; font-weight: 700; }
+.finance-guide-flow article strong { font-size: 14px; }
+.finance-guide-flow article p { margin: 8px 0 0; color: var(--muted); }
+.finance-guide-nav { display: flex; flex-wrap:wrap; gap:8px; }
+.finance-guide-nav a { color:#5144ae; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px 12px; text-decoration:none; }
+.finance-guide-nav a:hover { background:#efedff; }
+.finance-guide-section { scroll-margin-top: 88px; }
+.finance-guide-section .panel-heading p { font-size:12px; }
+.finance-guide-body { padding: 4px 18px 18px; }
+.finance-guide-body p { margin: 10px 0; }
+.finance-guide-metrics small { display:block; color:var(--muted); }
+.finance-guide-metrics b { display:block; font-size:20px; margin-top:5px; font-variant-numeric:tabular-nums; }
+.finance-guide-steps { margin: 0; padding-left: 25px; }
+.finance-guide-steps li { padding: 7px 0 11px 6px; border-bottom:1px solid var(--line); }
+.finance-guide-steps li::marker { color:#5548b8; font-weight:700; }
+.finance-guide-steps li p { margin:4px 0 0; color:var(--muted); }
+.finance-guide-note { padding:12px 14px; background:#fff9e9; border:1px solid #efdfb7; border-radius:8px; color:#684b12; }
+.finance-guide-actions { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
+.finance-guide-table { overflow-x:auto; margin:12px 0; }
+.finance-guide-table td { white-space:normal; overflow-wrap:anywhere; }
+.finance-guide details { border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:10px 0; }
+.finance-guide summary { cursor:pointer; font-weight:650; }
+@media(max-width:600px){.finance-guide-body{padding:4px 12px 14px}.finance-guide-intro{padding:14px}.finance-guide-metrics b{font-size:17px}}

@@ -107,7 +107,7 @@ function lineValue(value, className) {
 
 function shipmentRow(row) {
   return '<tr><td><strong class="cell-primary">' + esc(row.orderCode || ("Đơn #" + row.orderId)) + '</strong>' +
-    lineValue("Vận đơn #" + idOf(row)) + '</td><td><strong>' + esc(row.customerName || "—") + '</strong>' +
+    lineValue("ID vận đơn #" + idOf(row)) + '</td><td><strong>' + esc(row.customerName || "—") + '</strong>' +
     lineValue(row.customerEmail || "") + '</td><td><strong>' + esc(row.shopName || "—") + '</strong>' +
     lineValue(row.carrier || "Chưa có hãng vận chuyển") +
     lineValue(row.carrierProvider === "GHN"
@@ -237,9 +237,9 @@ export function renderBusinessQueue(route, data, filters, contextPath) {
 function detailFields(route, item) {
   let fields = [];
   if (route === "shipments") fields = [
-    ["Mã vận đơn",item.id],["Mã đơn hàng",item.orderCode],["Khách hàng",item.customerName],["Email",item.customerEmail],
-    ["Xưởng in",item.shopName],["Hãng vận chuyển",item.carrier],["Mã theo dõi",item.trackingNumber],
-    ["Nhà vận chuyển",item.carrierProvider === "GHN" ? "GHN (đồng bộ API)" : "Thủ công"],
+    ["ID vận đơn nội bộ",item.id],["Mã đơn hàng",item.orderCode],["Khách hàng",item.customerName],["Email",item.customerEmail],
+    ["Xưởng in",item.shopName],["Hãng vận chuyển",item.carrier],["Mã vận đơn",item.trackingNumber],
+    ["Nhà vận chuyển",item.carrier === "GHN Simulator" ? "GHN Simulator (mô phỏng)" : item.carrierProvider === "GHN" ? "GHN (đồng bộ API)" : "Thủ công"],
     ["Mã trạng thái GHN",item.carrierStatusCode],["Thời điểm đồng bộ hãng",item.carrierStatusUpdatedAt],
     ["Trạng thái vận đơn",item.status],["Trạng thái xác nhận nhận hàng",item.receiptStatus],
     ["Hạn khách xác nhận",item.receiptDeadlineAt],["Tự động xác nhận lúc",item.receiptAutoConfirmedAt],

@@ -489,7 +489,7 @@ function orders(data) {
     const progressTone = progress >= 100 ? "is-ready" : progress > 0 ? "is-active" : "is-waiting";
     return `<article class="order-card order-card-modern">
       <div class="order-card-head">
-        <div class="order-card-title"><span class="order-code">${esc(item.code)}</span><h3>${esc(item.productName)}</h3><p class="order-subtitle">Đặt ngày ${date(item.placedAt)} · ${item.customerName ? `Khách hàng: ${esc(item.customerName)}` : "Chưa có thông tin khách hàng"}</p></div>
+        <div class="order-card-title"><span class="order-code">Mã đơn: ${esc(item.code)}</span><h3>${esc(item.productName)}</h3><p class="order-subtitle">Đặt ngày ${date(item.placedAt)} · ${item.customerName ? `Khách hàng: ${esc(item.customerName)}` : "Chưa có thông tin khách hàng"}</p></div>
         <div class="order-card-status">${pill(item.orderStatus, statusTone(item.orderStatus))}<strong>${money(item.lineTotal)}</strong></div>
       </div>
       <div class="order-card-meta"><span><b>Số lượng</b>${number(item.quantity)} sản phẩm</span><span><b>Tiến độ hiện tại</b>${esc(stage)}</span>${item.customPrintTechnology ? `<span><b>In 3D</b>${esc(item.customPrintTechnology)} · ${esc(item.customPrintMaterial || "—")}</span>` : ""}</div>
@@ -1109,7 +1109,7 @@ function modalMarkup() {
     ? " · Hạn xác nhận: " + firstShipment.receiptDeadlineAt
     : "";
   const shipmentInfo = firstShipment
-    ? `<div class="detail-cell"><b>VẬN ĐƠN</b>${esc(firstShipment.carrier || "PrintKraft Express")} · ${esc(firstShipment.trackingNumber || "—")} (${esc(firstShipment.status)}) · ${esc(shipmentProviderLabel)}${receiptLabel ? " · " + esc(receiptLabel) : ""}${esc(receiptDeadlineLabel)}</div>`
+    ? `<div class="detail-cell"><b>MÃ VẬN ĐƠN</b>${esc(firstShipment.trackingNumber || "—")} · ${esc(firstShipment.carrier || "PrintKraft Express")} (${esc(firstShipment.status)}) · ${esc(shipmentProviderLabel)}${receiptLabel ? " · " + esc(receiptLabel) : ""}${esc(receiptDeadlineLabel)}</div>`
     : "";
   let shipmentForm = "";
   if (canStartShopShipment) {
