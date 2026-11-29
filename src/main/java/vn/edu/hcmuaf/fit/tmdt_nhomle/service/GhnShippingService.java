@@ -76,7 +76,7 @@ public final class GhnShippingService {
                 .header("ShopId", shopId)
                 .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(parcel))).build();
         try {
-            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
             if (response.statusCode() != 200) throw previewFailure("PREVIEW", response.statusCode(), response.body());
             try {
                 return readQuote(response.body());
@@ -111,7 +111,7 @@ public final class GhnShippingService {
                 .timeout(Duration.ofSeconds(5)).header("Token",config.token())
                 .header("ShopId",config.shopId()).GET().build();
         try {
-            var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString());
+            var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
             if (response.statusCode()!=200) throw previewFailure(operation,response.statusCode(),response.body());
             var root = JsonParser.parseString(response.body()).getAsJsonObject();
             if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonArray())
@@ -170,6 +170,8 @@ public final class GhnShippingService {
         RuntimeException error;
         if ("CLIENT_NOT_OWNER_OF_SHOP".equals(code) || message.contains("not owner") || message.contains("không thuộc shop") || message.contains("không sở hữu")) {
             category="SHOP_MISMATCH"; error=new ShippingUnavailable("GHN: Token không thuộc Shop ID đã cấu hình. Hãy kiểm tra đúng cặp tài khoản.");
+        } else if (message.contains("lỗi lấy thông tin shop") || message.contains("loi lay thong tin shop")) {
+            category="SHOP_LOOKUP"; error=new ShippingUnavailable("GHN không lấy được thông tin Shop ID. Kiểm tra token, Shop ID và môi trường của cùng tài khoản.");
         } else if (httpStatus==401 || httpStatus==403 || message.contains("authorization") || message.contains("token invalid") || message.contains("ip not allowed")) {
             category="AUTH"; error=new ShippingUnavailable("GHN từ chối xác thực. Kiểm tra token, Shop ID, staging/production và giới hạn IP.");
         } else if ("PHONE_INVALID".equals(code) || message.contains("phone invalid") || message.contains("số điện thoại")) {
@@ -208,7 +210,7 @@ public final class GhnShippingService {
                 .header("ShopId", shopId)
                 .GET().build();
         try {
-            HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
             if (response.statusCode() != 200) throw new ShippingUnavailable(UNAVAILABLE);
             JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
             if (root.get("code") == null || root.get("code").getAsInt() != 200
