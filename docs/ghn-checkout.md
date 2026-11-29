@@ -13,7 +13,7 @@ GHN_CHECKOUT_SHOP_ID=<shop ID thuộc đúng token trên>
 
 Thay hai placeholder bằng giá trị thật từ tài khoản GHN staging của nhóm. Không commit token và không đưa token vào JS/JSP. Simulator không cần token, ShopId hay webhook secret để phát sự kiện nội bộ. Không phải tạo đơn GHN thật để tính phí.
 
-Nếu còn dùng các tên cũ, một cặp hoàn chỉnh `GHN_TOKEN` + `GHN_SHOP_ID` hoặc `GHN_KEY` + `GHN_SHOPID` vẫn được hỗ trợ. Thứ tự ưu tiên: cặp theo chức năng > cặp chung chuẩn > cặp tên cũ. Nếu chỉ đặt một biến trong cặp ưu tiên cao, hệ thống từ chối thay vì ghép token và shop của hai tài khoản khác nhau. Xóa biến trùng không cần thiết sau khi đã chuyển cấu hình. Khởi động lại toàn bộ Tomcat.
+Checkout chỉ đọc cặp GHN_CHECKOUT_TOKEN + GHN_CHECKOUT_SHOP_ID, không fallback sang tài khoản chung. GHN_TOKEN + GHN_SHOP_ID (hoặc GHN_KEY + GHN_SHOPID) chỉ là fallback cho tracking thật. Cấu hình của nhóm: Checkout Shop ID 2552585, tài khoản GHN chung của thành viên khác Shop ID 200704; giữ nguyên hai token tương ứng. Không hard-code ID trong Java. GHN_CHECKOUT_ENV phải phù hợp với token checkout; GHN_ENV=staging giữ Simulator hoạt động. Nếu một cặp thiếu biến, không tự ghép hai tài khoản. Khởi động lại toàn bộ Tomcat. Script scripts/test-ghn-checkout.ps1 cũng chỉ đọc cặp checkout, hoặc hỏi cả hai nếu không có biến trong PowerShell. Nếu Shop ID 2552585 không thuộc token checkout trên staging, phải xác minh đúng môi trường và cặp tài khoản; không tự thay bằng 200704.
 
 ## Khi cần GHN thật
 
