@@ -17,28 +17,22 @@ import java.util.Map;
 public final class GhnShippingService {
 
     private static final String PREVIEW_PATH = "/shiip/public-api/v2/shipping-order/preview";
-    private static final String STAGING = "https://dev-online-gateway.ghn.vn";
-    private static final String PRODUCTION = "https://online-gateway.ghn.vn";
     private static final String UNAVAILABLE = "GHN chưa thể tính phí vận chuyển lúc này. Vui lòng thử lại.";
     private static final String UNSUPPORTED = "GHN chưa báo được giá cho địa chỉ này. Vui lòng kiểm tra địa chỉ hoặc chọn địa chỉ khác.";
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3)).build();
 
     BigDecimal quote(String name, String phone, String address, String province, String district, String ward) {
+        return preview(name, phone, address, province, district, ward).fee();
+    }
+
+    public ShippingQuote preview(String name, String phone, String address, String province, String district, String ward) {
         if (province == null || province.isBlank() || ward == null || ward.isBlank()) {
             throw new IllegalArgumentException("Địa chỉ cần có tỉnh/thành phố và phường/xã để tính phí GHN.");
         }
-        String token = setting("GHN_TOKEN");
-        String shopId = setting("GHN_SHOP_ID");
-        if (token.isBlank() || !shopId.matches("[1-9][0-9]*")) {
-            throw new ShippingUnavailable(UNAVAILABLE);
-        }
-        String environment = setting("GHN_ENV");
-        String host = switch (environment.toLowerCase(java.util.Locale.ROOT)) {
-            case "", "staging" -> STAGING;
-            case "production" -> PRODUCTION;
-            default -> throw new ShippingUnavailable(UNAVAILABLE);
-        };
+        var config = GhnConfig.checkout();
+        if (!config.configured()) throw new ShippingUnavailable("Chưa cấu hình GHN tính phí: kiểm tra cặp token và ShopId của checkout.");
+        String token = config.token(), shopId = config.shopId(), host = config.host();
         boolean twoLevelAddress = district == null || district.isBlank();
         Map<String, Object> parcel = new LinkedHashMap<>();
         parcel.put("from_address", "Đại học Nông Lâm, Linh Xuân, Thủ Đức, TP. Hồ Chí Minh");
@@ -73,7 +67,7 @@ public final class GhnShippingService {
                 throw new IllegalArgumentException(UNSUPPORTED);
             }
             if (response.statusCode() != 200) throw new ShippingUnavailable(UNAVAILABLE);
-            return readFee(response.body());
+            return readQuote(response.body());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new ShippingUnavailable(UNAVAILABLE);
@@ -84,29 +78,16 @@ public final class GhnShippingService {
 
     /** Avoid scheduled polling noise before GHN credentials are configured. */
     public static boolean isTrackingConfigured() {
-        String token = setting("GHN_TOKEN");
-        String shopId = setting("GHN_SHOP_ID");
-        String environment = setting("GHN_ENV");
-        return !token.isBlank() && shopId.matches("[1-9][0-9]*")
-                && (environment.isBlank() || environment.equalsIgnoreCase("staging")
-                || environment.equalsIgnoreCase("production"));
+        return GhnConfig.tracking().configured();
     }
 
     /** Reads the latest GHN carrier status for webhook-reconciliation fallback polling. */
     public static GhnTrackingStatus fetchTrackingStatus(String orderCode) {
         String code = orderCode == null ? "" : orderCode.trim();
         if (code.isEmpty() || code.length() > 120) throw new IllegalArgumentException("Mã vận đơn GHN không hợp lệ.");
-        String token = setting("GHN_TOKEN");
-        String shopId = setting("GHN_SHOP_ID");
-        if (token.isBlank() || !shopId.matches("[1-9][0-9]*")) {
-            throw new ShippingUnavailable(UNAVAILABLE);
-        }
-        String environment = setting("GHN_ENV");
-        String host = switch (environment.toLowerCase(java.util.Locale.ROOT)) {
-            case "", "staging" -> STAGING;
-            case "production" -> PRODUCTION;
-            default -> throw new ShippingUnavailable(UNAVAILABLE);
-        };
+        var config = GhnConfig.tracking();
+        if (!config.configured()) throw new ShippingUnavailable(UNAVAILABLE);
+        String token = config.token(), shopId = config.shopId(), host = config.host();
         String encoded = java.net.URLEncoder.encode(code, java.nio.charset.StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder(URI.create(host
                         + "/shiip/public-api/v2/shipping-order/detail?order_code=" + encoded))
@@ -163,9 +144,27 @@ public final class GhnShippingService {
         throw new ShippingUnavailable(UNAVAILABLE);
     }
 
-    private static String setting(String name) {
-        String value = System.getenv(name);
-        return value == null ? "" : value.strip();
+    public record ShippingQuote(BigDecimal fee, java.time.LocalDateTime carrierEta) {
+        /** Preview assumes pickup now; shift by production lead time for made-to-order goods. */
+        public java.time.LocalDateTime deliveryEta(int productionDays) {
+            return carrierEta == null ? null : carrierEta.plusDays(Math.max(0, productionDays));
+        }
+    }
+
+    static ShippingQuote readQuote(String body) {
+        BigDecimal fee = readFee(body);
+        java.time.LocalDateTime eta = null;
+        try {
+            String raw = jsonString(JsonParser.parseString(body).getAsJsonObject().getAsJsonObject("data"), "expected_delivery_time");
+            if (!raw.isBlank()) {
+                var instant = java.time.OffsetDateTime.parse(raw).toInstant();
+                eta = java.time.LocalDateTime.ofInstant(instant, java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+                if (eta.getYear() < 2000) eta = null;
+            }
+        } catch (RuntimeException ignored) {
+            // Missing/invalid carrier ETA does not turn a valid fee into free shipping or block checkout.
+        }
+        return new ShippingQuote(fee, eta);
     }
 
     static final class ShippingUnavailable extends RuntimeException {
