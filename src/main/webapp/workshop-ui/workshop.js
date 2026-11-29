@@ -1,6 +1,7 @@
 const root = document.getElementById("workshop-app");
 const contextPath = root?.dataset.contextPath || "";
 const ghnSimulatorEnabled = root?.dataset.ghnSimulatorEnabled === "true";
+const ghnAutoEnabled = root?.dataset.ghnAutoEnabled === "true";
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
 const routes = {
   dashboard: { path: "/dashboard", title: "Tổng quan" },
@@ -1113,9 +1114,13 @@ function modalMarkup() {
     : "";
   let shipmentForm = "";
   if (canStartShopShipment) {
-    const carrierFields = ghnSimulatorEnabled
-      ? '<label>Đơn vị vận chuyển<input name="carrier" value="GHN Simulator" readonly></label><label>Mã vận đơn<input name="trackingNumber" value="" placeholder="PKSIM-... (tự động tạo khi bàn giao)" readonly></label><p class="notice">Chế độ kiểm thử: hệ thống tự tạo mã vận đơn mô phỏng khi bàn giao. Không tạo đơn GHN thật.</p>'
-      : `<label>Đơn vị vận chuyển<input name="carrier" value="${esc(firstShipment?.carrier || "PrintKraft Express")}" maxlength="100"></label><label>Mã vận đơn<input name="trackingNumber" value="${esc(firstShipment?.trackingNumber || ("PKSHIP-" + item.code))}" maxlength="120"></label><p class="notice">GHN thật: nhập OrderCode do GHN cấp.</p>`;
+    const carrierFields = `<label>Đơn vị vận chuyển<select name="carrier">
+      ${ghnSimulatorEnabled ? '<option value="GHN Simulator">GHN Simulator (mô phỏng)</option>' : ""}
+      ${ghnAutoEnabled ? '<option value="GHN_AUTO">GHN Staging (tự động tạo vận đơn)</option>' : ""}
+      <option value="GHN">GHN (nhập mã đã tạo)</option>
+      <option value="PrintKraft Express">PrintKraft Express (thủ công)</option>
+      </select></label><label>Mã vận đơn (chỉ nhập khi chọn GHN đã tạo)<input name="trackingNumber" value="" maxlength="120" placeholder="Để trống khi chọn tự động hoặc Simulator"></label>
+      <p class="notice">GHN tự động chỉ dùng Staging, đơn một xưởng, kiện demo 500 g / 20 × 15 × 10 cm. Nếu tạo GHN bị lỗi hoặc timeout, thử lại cùng phương thức; không chuyển sang Simulator khi chưa kiểm tra GHN.</p>`;
     shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">SHIPPING ACTION</span><h3>Bàn giao vận chuyển</h3><p>Chuyển đơn sang trạng thái Đang giao hàng để khách hàng theo dõi.</p></div></div>
       <form class="progress-form" data-form="workshop-shipment" data-id="${esc(item.id)}">
         ${carrierFields}
@@ -1450,8 +1455,8 @@ root.addEventListener("submit", async event => {
   }
   if (type === "workshop-shipment") {
     const action = event.submitter?.value || "SHIP";
-    const shipmentValues = action === "SHIP" && ghnSimulatorEnabled
-      ? { ...values, carrier: "GHN Simulator", trackingNumber: "" }
+    const shipmentValues = action === "SHIP" && ["GHN Simulator", "GHN_AUTO"].includes(values.carrier)
+      ? { ...values, trackingNumber: "" }
       : values;
     return submitMutation(`/orders/items/${encodeURIComponent(form.dataset.id)}/shipment`, { ...shipmentValues, action },
       action === "SHIP" ? "Đã ghi nhận bàn giao cho đơn vị vận chuyển."
