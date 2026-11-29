@@ -31,8 +31,9 @@ public final class GhnConfig {
         String scopedEnvironment = value(env, prefix+"ENV");
         String environment = scopedEnvironment.isEmpty() ? commonEnvironment : scopedEnvironment;
         environment = environment.isEmpty() ? "staging" : environment.toLowerCase(Locale.ROOT);
+        // Checkout has its own account. Never fall back to the tracking/shared credentials.
         // An incomplete scoped pair must not silently mix with another account.
-        if (!scopedToken.isEmpty() || !scopedShop.isEmpty() || !scopedEnvironment.isEmpty())
+        if ("CHECKOUT".equals(scope) || !scopedToken.isEmpty() || !scopedShop.isEmpty() || !scopedEnvironment.isEmpty())
             return new Credentials(scopedToken, scopedShop, environment);
 
         String token = value(env,"GHN_TOKEN"), shop = value(env,"GHN_SHOP_ID");
