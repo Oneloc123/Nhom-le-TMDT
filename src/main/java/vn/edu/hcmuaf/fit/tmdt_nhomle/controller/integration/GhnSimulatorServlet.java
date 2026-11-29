@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.DeliveryAutomationDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.FinancialAdminDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.DeliveryFinancePolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.FinancialAllocationService;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.security.AuthFilter;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.db.Database;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
@@ -91,6 +92,21 @@ public final class GhnSimulatorServlet extends HttpServlet {
                 while (rs.next()) codOrders.add(Map.of("orderId", rs.getLong("order_id"),
                         "orderCode", rs.getString("order_code"), "amount", rs.getBigDecimal("amount")));
             }
+            try (var ps = conn.prepareStatement(
+                    "SELECT o.order_id,o.order_code,o.total_amount FROM orders o"
+                    + " WHERE o.payment_status='Đã đặt cọc 30% (ZaloPay)' AND o.status IN ('Đang giao hàng','Đã hoàn thành')"
+                    + " AND " + DeliveryFinancePolicy.deliveredOrders("o", false)
+                    + " AND NOT EXISTS (SELECT 1 FROM shipments sh WHERE sh.order_id=o.order_id"
+                    + " AND (COALESCE(sh.carrier_provider,'')<>'GHN' OR COALESCE(sh.carrier,'')<>'GHN Simulator'"
+                    + " OR UPPER(COALESCE(sh.tracking_number,'')) NOT LIKE 'PKSIM-%'))"
+                    + " ORDER BY o.order_id DESC LIMIT 100"); var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    long orderId = rs.getLong("order_id");
+                    var balance = FinancialAllocationService.findPrintBalance(conn, orderId, rs.getBigDecimal("total_amount"));
+                    if (balance != null) codOrders.add(Map.of("orderId", orderId, "orderCode", rs.getString("order_code"),
+                            "amount", balance.remaining(), "deposit", balance.deposit(), "printBalance", true));
+                }
+            }
         } catch (SQLException e) {
             throw new ServletException("Không tải được danh sách vận đơn mô phỏng.", e);
         }
@@ -109,12 +125,14 @@ public final class GhnSimulatorServlet extends HttpServlet {
             response.sendError(403);
             return;
         }
-        if ("remitCod".equals(request.getParameter("action"))) {
+        if ("remitCod".equals(request.getParameter("action")) || "remitPrintBalance".equals(request.getParameter("action"))) {
             try {
                 long orderId = Long.parseLong(request.getParameter("orderId"));
                 if (orderId <= 0) throw new IllegalArgumentException("Mã đơn không hợp lệ.");
                 // The service revalidates all-simulated delivery under the order/payment lock.
-                FinancialAdminDao.recordCodReceipt(orderId, GhnSimulatorPolicy.CARRIER,
+                if ("remitPrintBalance".equals(request.getParameter("action"))) {
+                    FinancialAdminDao.recordSimulatedPrintBalance(orderId, AuthFilter.currentUser(request).getId());
+                } else FinancialAdminDao.recordCodReceipt(orderId, GhnSimulatorPolicy.CARRIER,
                         "SIM-COD-" + orderId, AuthFilter.currentUser(request).getId(),
                         "Đối soát COD mô phỏng - không có chuyển khoản thực tế.");
                 response.sendRedirect(request.getContextPath() + "/admin/ghn-simulator?result=COD_REMITTED");
