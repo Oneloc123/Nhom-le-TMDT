@@ -6,6 +6,9 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.DeliveryAutomationDao;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.FinancialAdminDao;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.DeliveryFinancePolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.security.AuthFilter;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.db.Database;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.util.Csrf;
@@ -42,6 +45,7 @@ public final class GhnSimulatorServlet extends HttpServlet {
         if (!available(response)) return;
         List<Map<String, Object>> shipments = new ArrayList<>();
         List<Map<String, Object>> events = new ArrayList<>();
+        List<Map<String, Object>> codOrders = new ArrayList<>();
         try (var conn = Database.getConnection()) {
             try (var ps = conn.prepareStatement(
                     "SELECT sh.shipment_id, o.order_code, sh.tracking_number, sh.status, "
@@ -75,11 +79,24 @@ public final class GhnSimulatorServlet extends HttpServlet {
                     events.add(row);
                 }
             }
+            try (var ps = conn.prepareStatement(
+                    "SELECT DISTINCT o.order_id,o.order_code,p.amount,o.currency FROM orders o JOIN payments p ON p.order_id=o.order_id"
+                    + " WHERE p.provider='COD' AND p.status='PENDING' AND p.payment_method='COD'"
+                    + " AND o.payment_status='COD (thanh toán khi nhận hàng)' AND o.status IN ('Đang giao hàng','Đã hoàn thành')"
+                    + " AND " + DeliveryFinancePolicy.deliveredOrders("o", false)
+                    + " AND NOT EXISTS (SELECT 1 FROM shipments sh WHERE sh.order_id=o.order_id"
+                    + " AND (COALESCE(sh.carrier_provider,'')<>'GHN' OR COALESCE(sh.carrier,'')<>'GHN Simulator'"
+                    + " OR UPPER(COALESCE(sh.tracking_number,'')) NOT LIKE 'PKSIM-%'))"
+                    + " ORDER BY o.order_id DESC LIMIT 100"); var rs = ps.executeQuery()) {
+                while (rs.next()) codOrders.add(Map.of("orderId", rs.getLong("order_id"),
+                        "orderCode", rs.getString("order_code"), "amount", rs.getBigDecimal("amount")));
+            }
         } catch (SQLException e) {
             throw new ServletException("Không tải được danh sách vận đơn mô phỏng.", e);
         }
         request.setAttribute("shipments", shipments);
         request.setAttribute("events", events);
+        request.setAttribute("codOrders", codOrders);
         request.setAttribute("csrfToken", Csrf.ensureToken(request));
         request.getRequestDispatcher("/WEB-INF/dev/ghn-simulator.jsp").forward(request, response);
     }
@@ -90,6 +107,20 @@ public final class GhnSimulatorServlet extends HttpServlet {
         request.setCharacterEncoding("UTF-8");
         if (!Csrf.validate(request)) {
             response.sendError(403);
+            return;
+        }
+        if ("remitCod".equals(request.getParameter("action"))) {
+            try {
+                long orderId = Long.parseLong(request.getParameter("orderId"));
+                if (orderId <= 0) throw new IllegalArgumentException("Mã đơn không hợp lệ.");
+                // The service revalidates all-simulated delivery under the order/payment lock.
+                FinancialAdminDao.recordCodReceipt(orderId, GhnSimulatorPolicy.CARRIER,
+                        "SIM-COD-" + orderId, AuthFilter.currentUser(request).getId(),
+                        "Đối soát COD mô phỏng - không có chuyển khoản thực tế.");
+                response.sendRedirect(request.getContextPath() + "/admin/ghn-simulator?result=COD_REMITTED");
+            } catch (IllegalArgumentException e) {
+                response.sendError(400, "Đơn COD không đủ điều kiện hoặc đã đối soát.");
+            }
             return;
         }
         String code = request.getParameter("trackingNumber");
