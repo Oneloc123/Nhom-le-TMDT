@@ -13,11 +13,7 @@ GHN_CHECKOUT_SHOP_ID=<shop ID thuộc đúng token trên>
 
 Thay hai placeholder bằng giá trị thật từ tài khoản GHN staging của nhóm. Không commit token và không đưa token vào JS/JSP. Simulator không cần token, ShopId hay webhook secret để phát sự kiện nội bộ. Không phải tạo đơn GHN thật để tính phí.
 
-Checkout chỉ đọc cặp GHN_CHECKOUT_TOKEN + GHN_CHECKOUT_SHOP_ID, không fallback sang tài khoản chung. GHN_TOKEN + GHN_SHOP_ID (hoặc GHN_KEY + GHN_SHOPID) chỉ là fallback cho tracking thật. Cấu hình của nhóm: Checkout Shop ID 2552585, tài khoản GHN chung của thành viên khác Shop ID 200704; giữ nguyên hai token tương ứng. Không hard-code ID trong Java. GHN_CHECKOUT_ENV phải phù hợp với token checkout; GHN_ENV=staging giữ Simulator hoạt động. Nếu một cặp thiếu biến, không tự ghép hai tài khoản. Khởi động lại toàn bộ Tomcat. Script scripts/test-ghn-checkout.ps1 cũng chỉ đọc cặp checkout, hoặc hỏi cả hai nếu không có biến trong PowerShell. Nếu Shop ID 2552585 không thuộc token checkout trên staging, phải xác minh đúng môi trường và cặp tài khoản; không tự thay bằng 200704.
-
-## Khi cần GHN thật
-
-Dùng riêng `GHN_TRACKING_TOKEN`, `GHN_TRACKING_SHOP_ID` (cùng tài khoản), `GHN_TRACKING_ENV` nếu khác GHN_ENV, và `GHN_WEBHOOK_SECRET` cho callback. Polling và webhook dùng ShopId của tracking, không lấy ShopId checkout riêng. Checkout có thể đặt `GHN_CHECKOUT_ENV` nếu dùng cặp checkout riêng. Chọn đúng staging/production. Không bật Simulator trong production.
+Cả Checkout, polling và xác minh ShopID của webhook đều sử dụng duy nhất GHN_CHECKOUT_TOKEN + GHN_CHECKOUT_SHOP_ID (shop staging 242372 đã được kiểm tra Preview). GHN_TOKEN, GHN_SHOP_ID, GHN_TRACKING_TOKEN, GHN_TRACKING_SHOP_ID và cặp legacy không còn được sử dụng bởi GhnConfig. Không hard-code ID trong Java. Giữ GHN_ENV=staging và GHN_SIMULATOR_ENABLED=true cho Simulator; GHN_CHECKOUT_ENV=staging cho tài khoản thật staging. Giữ GHN_WEBHOOK_SECRET và cấu hình callback tương ứng với shop 242372. Webhook/polling với vận đơn thật cần kiểm thử riêng, không dùng PKSIM.
 
 ## Checkout và ETA
 
@@ -31,7 +27,7 @@ Checkout dùng [GHN Preview](https://developer.ghn.vn/vi/docs/order/preview) đ�
 
 ## Kiểm thử
 
-1. Bật Simulator và cặp checkout hợp lệ; không cần credentials tracking thật.
+1. Bật Simulator và cặp checkout hợp lệ; dùng cùng cặp credentials cho tracking thật.
 2. Mở mua ngay hoặc giỏ hàng, chọn địa chỉ. Phí và ngày giao phải xuất hiện nếu GHN cung cấp; đổi địa chỉ phải tính lại.
 3. Đặt in 3D, chọn địa chỉ. Xem số ngày sản xuất, ngày GHN nếu gửi ngay và ngày giao tổng hợp.
 4. Tạo đơn, xem /order-tracking và so với ETA lúc xác nhận.
