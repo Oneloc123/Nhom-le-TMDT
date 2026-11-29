@@ -224,6 +224,197 @@ function syncSidebarAndHeader(safeRoute) {
   }
 }
 
+function adminTableDataRows(table) {
+  const rows = [];
+  Array.from(table.tBodies || []).forEach(body => {
+    Array.from(body.rows).forEach(row => {
+      if (!row.hasAttribute("data-admin-filter-empty") && !row.querySelector("td[colspan]")) rows.push(row);
+    });
+  });
+  return rows;
+}
+
+function parseAdminSortValue(cell) {
+  const raw = String(cell?.innerText || cell?.textContent || "").replace(/\u00a0/g, " ").trim().replace(/\s+/g, " ");
+  const iso = raw.match(/\b(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{2}):(\d{2}))?/);
+  if (iso) {
+    return { type: "date", value: new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), Number(iso[4] || 0), Number(iso[5] || 0)).getTime() };
+  }
+  const dmy = raw.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/);
+  if (dmy) {
+    return { type: "date", value: new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), Number(dmy[4] || 0), Number(dmy[5] || 0)).getTime() };
+  }
+
+  let numeric = raw.replace(/\b(?:VND|VNĐ)\b/gi, "").replace(/[₫đ%]/gi, "").replace(/\s/g, "");
+  if (numeric && /^-?[\d.,]+$/.test(numeric)) {
+    if (/^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(numeric)) {
+      numeric = numeric.replace(/\./g, "").replace(",", ".");
+    } else if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(numeric)) {
+      numeric = numeric.replace(/,/g, "");
+    } else if (numeric.includes(",") && !numeric.includes(".")) {
+      numeric = numeric.replace(",", ".");
+    } else if ((numeric.match(/\./g) || []).length > 1) {
+      numeric = numeric.replace(/\./g, "");
+    }
+    const number = Number(numeric);
+    if (Number.isFinite(number)) return { type: "number", value: number };
+  }
+  return { type: "text", value: raw.toLocaleLowerCase("vi") };
+}
+
+function compareAdminCells(left, right) {
+  const a = parseAdminSortValue(left);
+  const b = parseAdminSortValue(right);
+  if (a.type === b.type && (a.type === "number" || a.type === "date")) return a.value - b.value;
+  return String(a.value).localeCompare(String(b.value), "vi", { numeric: true, sensitivity: "base" });
+}
+
+function makeAdminSelect(labelText, attribute, options) {
+  const label = document.createElement("label");
+  label.className = "select-box admin-table-select";
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  const select = document.createElement("select");
+  select.setAttribute(attribute, "");
+  options.forEach(item => {
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label;
+    select.appendChild(option);
+  });
+  label.append(caption, select);
+  return { label, select };
+}
+
+function applyAdminTableTools(toolbar) {
+  const table = toolbar?._adminTable;
+  if (!table || !table.isConnected) return;
+
+  const searchInput = toolbar.querySelector("[data-admin-table-search]");
+  const sortSelect = toolbar.querySelector("[data-admin-table-sort-column]");
+  const directionSelect = toolbar.querySelector("[data-admin-table-sort-direction]");
+  const counter = toolbar.querySelector("[data-admin-table-count]");
+  const term = String(searchInput?.value || "").trim().toLocaleLowerCase("vi");
+  const sortColumn = sortSelect && sortSelect.value !== "" ? Number(sortSelect.value) : null;
+  const direction = directionSelect?.value === "desc" ? -1 : 1;
+  let total = 0;
+  let visible = 0;
+
+  Array.from(table.tBodies || []).forEach(body => {
+    const rows = Array.from(body.rows).filter(row =>
+      !row.hasAttribute("data-admin-filter-empty") && !row.querySelector("td[colspan]")
+    );
+    rows.sort((a, b) => {
+      if (sortColumn === null || !Number.isFinite(sortColumn)) {
+        return Number(a.dataset.adminOriginalOrder || 0) - Number(b.dataset.adminOriginalOrder || 0);
+      }
+      return compareAdminCells(a.cells[sortColumn], b.cells[sortColumn]) * direction;
+    });
+    rows.forEach(row => body.appendChild(row));
+
+    let emptyRow = body.querySelector("tr[data-admin-filter-empty]");
+    if (!emptyRow) {
+      emptyRow = document.createElement("tr");
+      emptyRow.setAttribute("data-admin-filter-empty", "");
+      const cell = document.createElement("td");
+      cell.textContent = "Không có dòng nào khớp với tìm kiếm nhanh.";
+      cell.colSpan = table.tHead?.rows[0]?.cells.length || 1;
+      emptyRow.appendChild(cell);
+      body.appendChild(emptyRow);
+    }
+
+    rows.forEach(row => {
+      const matches = !term || row.textContent.toLocaleLowerCase("vi").includes(term);
+      row.hidden = !matches;
+      total += 1;
+      if (matches) visible += 1;
+    });
+    emptyRow.hidden = rows.some(row => !row.hidden);
+  });
+
+  if (counter) counter.textContent = "Hiển thị " + visible + "/" + total + " dòng";
+}
+
+function enhanceAdminTables(container) {
+  if (!container) return;
+  container.querySelectorAll("table.data-table").forEach(table => {
+    if (table.dataset.adminToolsReady === "true") return;
+    const rows = adminTableDataRows(table);
+    const header = table.tHead?.rows[0];
+    if (!rows.length || !header) return;
+
+    rows.forEach((row, index) => {
+      if (row.dataset.adminOriginalOrder === undefined) row.dataset.adminOriginalOrder = String(index);
+    });
+    const columns = Array.from(header.cells).map((cell, index) => ({
+      value: String(index),
+      label: String(cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim()
+    })).filter(column => column.label && !/^(thao tác|hành động|thực hiện|actions?)$/i.test(column.label));
+    if (!columns.length) return;
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "table-toolbar admin-table-tools";
+    toolbar.setAttribute("data-admin-table-tools", "");
+
+    const searchLabel = document.createElement("label");
+    searchLabel.className = "search-box admin-table-search-box";
+    searchLabel.innerHTML = icon("search");
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = "Lọc nhanh trên trang hiện tại…";
+    search.setAttribute("aria-label", "Lọc nhanh trong bảng hiện tại");
+    search.setAttribute("data-admin-table-search", "");
+    search.autocomplete = "off";
+    searchLabel.appendChild(search);
+
+    const sortOptions = [{ value: "", label: "Thứ tự mặc định" }, ...columns];
+    const sort = makeAdminSelect("Sắp xếp theo", "data-admin-table-sort-column", sortOptions);
+    const direction = makeAdminSelect("Chiều sắp xếp", "data-admin-table-sort-direction", [
+      { value: "asc", label: "Tăng dần" },
+      { value: "desc", label: "Giảm dần" }
+    ]);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "button secondary admin-table-reset";
+    reset.textContent = "Đặt lại";
+    reset.setAttribute("data-admin-table-reset", "");
+    const count = document.createElement("span");
+    count.className = "admin-table-count";
+    count.setAttribute("data-admin-table-count", "");
+
+    toolbar.append(searchLabel, sort.label, direction.label, reset, count);
+    toolbar._adminTable = table;
+    table.dataset.adminToolsReady = "true";
+    const host = table.closest(".table-wrap, .table-scroll") || table;
+    if (!host.parentNode) return;
+    host.parentNode.insertBefore(toolbar, host);
+    applyAdminTableTools(toolbar);
+  });
+}
+
+root.addEventListener("input", event => {
+  const input = event.target.closest("[data-admin-table-search]");
+  if (input) applyAdminTableTools(input.closest("[data-admin-table-tools]"));
+});
+
+root.addEventListener("change", event => {
+  if (!event.target.matches("[data-admin-table-sort-column], [data-admin-table-sort-direction]")) return;
+  applyAdminTableTools(event.target.closest("[data-admin-table-tools]"));
+});
+
+root.addEventListener("click", event => {
+  const reset = event.target.closest("[data-admin-table-reset]");
+  if (!reset) return;
+  const toolbar = reset.closest("[data-admin-table-tools]");
+  const search = toolbar?.querySelector("[data-admin-table-search]");
+  const sort = toolbar?.querySelector("[data-admin-table-sort-column]");
+  const direction = toolbar?.querySelector("[data-admin-table-sort-direction]");
+  if (search) search.value = "";
+  if (sort) sort.value = "";
+  if (direction) direction.value = "asc";
+  applyAdminTableTools(toolbar);
+});
+
 function render() {
   const safeRoute = routeTitles[state.route] ? state.route : "not-found";
   const shell = root.querySelector(".admin-shell");
@@ -235,6 +426,7 @@ function render() {
     pageEl.innerHTML = `${pageContent()}<footer class="page-footer"><span>PrintKraft Marketplace</span><span>Admin</span></footer>`;
     syncSidebarAndHeader(safeRoute);
   }
+  enhanceAdminTables(root.querySelector(".page-content"));
   if ((state.route === "dashboard" || state.route === "statistics") && !state.loading && !state.error) {
     initStatistics(apiContextPath);
     if (!statisticsAnchorHandled) {
