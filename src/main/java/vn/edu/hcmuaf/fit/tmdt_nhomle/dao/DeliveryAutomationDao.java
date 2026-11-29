@@ -69,6 +69,12 @@ public final class DeliveryAutomationDao {
         String reason = bounded(rawReason, 500);
         String podUrl = safePodUrl(rawPodUrl);
         String payload = sanitizePayload(rawPayload);
+        if (simulated) {
+            JsonObject auditedPayload = JsonParser.parseString(payload).getAsJsonObject();
+            auditedPayload.addProperty("Source", "SIMULATOR");
+            payload = auditedPayload.toString();
+        }
+        final String auditPayload = payload;
         if (payload.length() > 65536) throw new IllegalArgumentException("Webhook GHN vượt quá giới hạn dữ liệu.");
 
         String eventKey = sha256(orderCode + "|" + type + "|" + eventTimeText);
@@ -87,7 +93,7 @@ public final class DeliveryAutomationDao {
                 ps.setString(3, type);
                 ps.setString(4, status.isEmpty() ? null : status);
                 ps.setTimestamp(5, Timestamp.valueOf(eventTime));
-                ps.setString(6, payload);
+                ps.setString(6, auditPayload);
                 ps.executeUpdate();
                 try (ResultSet keys = ps.getGeneratedKeys()) {
                     if (!keys.next()) throw new SQLException("Không tạo được nhật ký webhook GHN.");
@@ -350,12 +356,18 @@ public final class DeliveryAutomationDao {
         String currentCarrierStatus;
         LocalDateTime lastStatusAt;
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT status,carrier_status_code,carrier_status_updated_at FROM shipments WHERE shipment_id=? AND order_id=? FOR UPDATE")) {
+                "SELECT status,carrier_status_code,carrier_status_updated_at,carrier,carrier_provider,tracking_number FROM shipments WHERE shipment_id=? AND order_id=? FOR UPDATE")) {
             ps.setLong(1, shipmentId);
             ps.setLong(2, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     markEvent(conn, eventId, shipmentId, "IGNORED", "Vận đơn không còn tồn tại.");
+                    return;
+                }
+                if (!"GHN".equalsIgnoreCase(rs.getString("carrier_provider"))
+                        || !orderCode.equalsIgnoreCase(rs.getString("tracking_number"))
+                        || ("SIMULATOR".equals(source) && !GhnSimulatorPolicy.isSimulatorCarrier(rs.getString("carrier")))) {
+                    markEvent(conn, eventId, shipmentId, "IGNORED", "Vận đơn không khớp nguồn sự kiện.");
                     return;
                 }
                 currentStatus = ShipmentPolicy.normalize(rs.getString("status"));
