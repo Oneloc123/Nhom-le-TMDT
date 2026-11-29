@@ -1,12 +1,13 @@
 import { apiContextPath, apiGet, apiPost, queryString } from "./api.js";
 import { esc, icon } from "./components.js";
-import { currentRoute, renderLayout, routeTitles } from "./layout.js?v=delivery-disputes-phase1-r1";
+import { currentRoute, renderLayout, routeTitles } from "./layout.js?v=finance-guide-20261129-r1";
 import { renderDashboard } from "./pages/dashboard.js?v=admin-dashboard-statistics-20261126-r1";
 import { initStatistics } from "./pages/statistics.js?v=admin-dashboard-statistics-20261126-r1";
 import { renderEntityDetail, renderOrders, renderProducts, renderQuotes, renderSellers, renderUsers } from "./pages/management.js";
 import { renderReturnRefundDetail, renderReturnRefunds } from "./pages/returns.js?v=admin-ux-20261127-r1";
-import { renderBusinessQueue, renderBusinessQueueDetail } from "./pages/queues.js?v=delivery-confirmation-phase2-r1";
-import { renderFinance } from "./pages/finance.js?v=finance-pages-20261126-r1";
+import { renderBusinessQueue, renderBusinessQueueDetail } from "./pages/queues.js?v=finance-guide-20261129-r1";
+import { renderFinance } from "./pages/finance.js?v=finance-guide-20261129-r1";
+import { renderFinanceGuide } from "./pages/finance-guide.js?v=finance-guide-20261129-r1";
 import { renderDeliveryDisputes, renderDeliveryDisputeDetail } from "./pages/delivery-disputes.js?v=delivery-disputes-phase1-r1";
 
 const root = document.getElementById("admin-app");
@@ -39,6 +40,7 @@ function pageContent() {
   switch (state.route) {
     case "dashboard": return renderDashboard(state.data, apiContextPath);
     case "statistics": return renderDashboard(state.data, apiContextPath);
+    case "finance-guide": return renderFinanceGuide(apiContextPath);
     case "finance":
     case "finance-cod":
     case "finance-settlements":
@@ -270,6 +272,11 @@ async function loadData() {
       state.notifications = await apiGet("/notification-summary").catch(() => ({}));
       return;
     }
+    if (state.route === "finance-guide") {
+      state.data = {};
+      state.notifications = await apiGet("/notification-summary").catch(() => ({}));
+      return;
+    }
     let endpoint;
     if (state.route === "dashboard" || state.route === "statistics") endpoint = "/dashboard";
     else if (state.route.startsWith("finance")) endpoint = "/finance";
@@ -344,6 +351,7 @@ root.addEventListener("click", event => {
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest("a[href]");
   if (!link) return;
+  if (link.hasAttribute("data-guide-anchor")) return;
   // Ignore links with explicit target, download, or external origin
   if (link.target || link.download) return;
   let url;
@@ -354,7 +362,7 @@ root.addEventListener("click", event => {
   const adminBase = contextPrefix + "/admin";
   if (path !== adminBase && !path.startsWith(adminBase + "/")) return;
   // Do not intercept file/API endpoints if linked directly
-  if (path.startsWith(adminBase + "/api/")) return;
+  if (path.startsWith(adminBase + "/api/") || path === adminBase + "/ghn-simulator") return;
   // Same path & query — handle hash transitions (#statistics vs Dashboard top) without refetching
   if (url.pathname === location.pathname && url.search === location.search) {
     event.preventDefault();
@@ -409,6 +417,10 @@ root.addEventListener("click", async event => {
   if (action === "modal-close") { closeModal(); return; }
   if (action === "retry") { await loadData(); return; }
   if (action === "finance-help") {
+    if (state.route.startsWith("finance")) {
+      window.location.assign(apiContextPath + "/admin/finance/guide");
+      return;
+    }
     if (state.route === "support") {
       state.modal = {
         type: "support-help",
@@ -592,7 +604,7 @@ root.addEventListener("click", async event => {
     state.modal = {
       type: "finance-cod",
       title: "Xác nhận đã nhận tiền COD",
-      subtitle: "Đơn #" + id,
+      subtitle: "Mã đơn hàng: " + (button.dataset.orderCode || "ID nội bộ #" + id),
       id,
       body: `<div class="notice-panel"><strong>Chỉ xác nhận khi tiền đã thực sự được chuyển về PrintKraft.</strong>
         <p>Thao tác sẽ đánh dấu khoản COD đã thu và ghi nhận phân bổ hoa hồng 10% cho từng xưởng trong cùng một giao dịch cơ sở dữ liệu.</p></div>
