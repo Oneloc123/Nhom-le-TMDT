@@ -4,6 +4,7 @@ const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || 
 
 const financeChildren = [
   { key: "finance", label: "Dashboard", href: "/admin/finance", icon: "grid" },
+  { key: "finance-guide", label: "Hướng dẫn đối soát A–Z", href: "/admin/finance/guide", icon: "help" },
   { key: "finance-cod", label: "COD chờ nền tảng xác nhận đã nhận tiền", href: "/admin/finance/cod", icon: "map" },
   { key: "finance-settlements", label: "Quyết toán theo tháng", href: "/admin/finance/settlements", icon: "chart" },
   { key: "finance-refunds", label: "Điều chỉnh hoàn tiền", href: "/admin/finance/refunds", icon: "check" },
@@ -21,6 +22,9 @@ const navigation = [
   { key: "finance", label: "Tài chính & Hoa hồng", icon: "wallet", href: "/admin/finance", children: financeChildren },
   { key: "custom-prints", label: "Yêu cầu in 3D", icon: "cube", href: "/admin/custom-prints" },
   { key: "order-changes", label: "Yêu cầu thay đổi đơn", icon: "box", href: "/admin/order-changes" },
+  { key: "reconciliation", label: "Đối soát thanh toán", icon: "scale", href: "/admin/reconciliation" },
+  { key: "shipments", label: "Vận đơn", icon: "map", href: "/admin/shipments" },
+  { key: "delivery-disputes", label: "Khiếu nại giao hàng", icon: "support", href: "/admin/delivery-disputes" },
   { key: "reviews", label: "Đánh giá", icon: "check", href: "/admin/reviews" },
   { key: "support", label: "Hỗ trợ khách hàng", icon: "support", href: "/admin/tickets" },
   { key: "returns", label: "Đổi trả / Hoàn tiền", icon: "box", href: "/admin/returns" },
@@ -42,6 +46,7 @@ export function currentRoute(contextPath = "") {
   if (path.startsWith("/admin/finance/")) {
     const segment = path.slice("/admin/finance/".length).split("/")[0];
     const route = ({
+      guide: "finance-guide",
       cod: "finance-cod",
       settlements: "finance-settlements",
       refunds: "finance-refunds",

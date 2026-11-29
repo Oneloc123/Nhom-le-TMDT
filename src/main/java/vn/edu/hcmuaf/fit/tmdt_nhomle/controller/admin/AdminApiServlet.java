@@ -10,6 +10,7 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.AdminBusinessQueueDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.AdminOperationsDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.AdminStatisticsDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.ReturnRefundDao;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.DeliveryDisputeDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.FinancialAdminDao;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.ReturnRefundEvidenceStore;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.db.DataAccessException;
@@ -75,12 +76,18 @@ public class AdminApiServlet extends HttpServlet {
                 data = AdminDao.productDetail(id(path[1])).orElseThrow(() -> new NotFound("Không tìm thấy sản phẩm."));
             } else if (path.length == 1 && "orders".equals(path[0])) {
                 data = AdminDao.listOrders(request.getParameter("q"), request.getParameter("status"),
-                        request.getParameter("payment"), intParam(request, "page", 1), intParam(request, "size", 20));
+                        request.getParameter("payment"), request.getParameter("fromDate"), request.getParameter("toDate"),
+                        request.getParameter("dateSort"), intParam(request, "page", 1), intParam(request, "size", 20));
             } else if (path.length == 2 && "orders".equals(path[0])) {
                 data = AdminDao.orderDetail(id(path[1])).orElseThrow(() -> new NotFound("Không tìm thấy đơn hàng."));
             } else if (path.length == 1 && "quotes".equals(path[0])) {
                 data = AdminDao.listQuotes(request.getParameter("q"), request.getParameter("status"),
                         intParam(request, "page", 1), intParam(request, "size", 20));
+            } else if (path.length == 1 && "shipments".equals(path[0])) {
+                data = AdminOperationsDao.listShipments(request.getParameter("q"), request.getParameter("status"));
+            } else if (path.length == 2 && "shipments".equals(path[0])) {
+                data = AdminOperationsDao.shipmentDetail(id(path[1]));
+                if (data == null) throw new NotFound("Không tìm thấy vận đơn.");
             } else if (path.length == 1 && "custom-prints".equals(path[0])) {
                 data = AdminBusinessQueueDao.listCustomPrintRequests(request.getParameter("q"), request.getParameter("status"));
             } else if (path.length == 2 && "custom-prints".equals(path[0])) {
@@ -97,6 +104,11 @@ public class AdminApiServlet extends HttpServlet {
             } else if (path.length == 2 && "reviews".equals(path[0])) {
                 data = AdminBusinessQueueDao.reviewDetail(id(path[1]));
                 if (data == null) throw new NotFound("Không tìm thấy đánh giá.");
+            } else if (path.length == 1 && "reconciliation".equals(path[0])) {
+                data = AdminBusinessQueueDao.listPaymentReconciliation(request.getParameter("q"), request.getParameter("status"));
+            } else if (path.length == 2 && "reconciliation".equals(path[0])) {
+                data = AdminBusinessQueueDao.paymentReconciliationDetail(id(path[1]));
+                if (data == null) throw new NotFound("Không tìm thấy giao dịch thanh toán.");
             } else if (path.length == 1 && "return-refunds".equals(path[0])) {
                 data = ReturnRefundDao.listForAdmin(request.getParameter("status"), request.getParameter("q"));
             } else if (path.length == 2 && "return-refunds".equals(path[0])) {
@@ -107,6 +119,11 @@ public class AdminApiServlet extends HttpServlet {
                 detail.put("refundTransactions", ReturnRefundDao.refundTransactionsForAdmin(id(path[1])));
                 detail.put("manualRefunds", AdminOperationsDao.manualRefundsForPayment(id(path[1])));
                 data = detail;
+            } else if (path.length == 1 && "delivery-disputes".equals(path[0])) {
+                data = DeliveryDisputeDao.listForAdmin(request.getParameter("status"), request.getParameter("q"));
+            } else if (path.length == 2 && "delivery-disputes".equals(path[0])) {
+                data = DeliveryDisputeDao.detailForAdmin(id(path[1]));
+                if (data == null) throw new NotFound("Không tìm thấy khiếu nại giao hàng.");
             } else {
                 throw new NotFound("Đường dẫn Admin API không tồn tại.");
             }
@@ -160,6 +177,18 @@ public class AdminApiServlet extends HttpServlet {
             } else if (path.length == 3 && "reviews".equals(path[0]) && "moderation".equals(path[2])) {
                 AdminBusinessQueueDao.moderateReview(id(path[1]), actor.getId(),
                         request.getParameter("action"), request.getParameter("reason"));
+            } else if (path.length == 3 && "shipments".equals(path[0]) && "update".equals(path[2])) {
+                AdminOperationsDao.updateShipment(id(path[1]), actor.getId(), request.getParameter("carrier"),
+                        request.getParameter("trackingNumber"), request.getParameter("status"), request.getParameter("note"));
+            } else if (path.length == 3 && "reconciliation".equals(path[0]) && "review".equals(path[2])) {
+                AdminBusinessQueueDao.recordPaymentReconciliation(id(path[1]), actor.getId(), request.getParameter("outcome"),
+                        request.getParameter("note"), request.getParameter("reference"));
+            } else if (path.length == 3 && "reconciliation".equals(path[0]) && "refund".equals(path[2])) {
+                AdminOperationsDao.completeManualRefund(id(path[1]), actor.getId(), request.getParameter("method"),
+                        request.getParameter("reference"), request.getParameter("note"));
+            } else if (path.length == 3 && "reconciliation".equals(path[0]) && "refund-failed".equals(path[2])) {
+                AdminOperationsDao.recordManualRefundFailure(id(path[1]), actor.getId(), request.getParameter("method"),
+                        request.getParameter("reference"), request.getParameter("note"));
             } else if (path.length == 4 && "finance".equals(path[0]) && "cod".equals(path[1]) && "receive".equals(path[3])) {
                 FinancialAdminDao.recordCodReceipt(id(path[2]), request.getParameter("carrierName"),
                         request.getParameter("carrierReference"), actor.getId(), request.getParameter("note"));
@@ -176,6 +205,9 @@ public class AdminApiServlet extends HttpServlet {
                 ReturnRefundDao.actAsAdmin(id(path[1]), actor.getId(), request.getParameter("action"),
                         request.getParameter("note"), optionalAmount(request.getParameter("approvedAmount")),
                         request.getParameter("refundMethod"), request.getParameter("refundReference"));
+            } else if (path.length == 3 && "delivery-disputes".equals(path[0]) && "action".equals(path[2])) {
+                DeliveryDisputeDao.actAsAdmin(id(path[1]), actor.getId(), request.getParameter("action"),
+                        request.getParameter("note"));
             } else {
                 throw new NotFound("Đường dẫn Admin API không tồn tại.");
             }

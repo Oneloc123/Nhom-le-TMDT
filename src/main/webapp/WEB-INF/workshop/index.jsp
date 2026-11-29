@@ -12,7 +12,7 @@
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
 </head>
 <body>
-<div id="workshop-app" data-context-path="<%= request.getContextPath() %>">
+<div id="workshop-app" data-context-path="<%= request.getContextPath() %>" data-ghn-simulator-enabled="<%= vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy.enabled() %>">
     <main class="boot-state" role="status">Đang tải dữ liệu xưởng…</main>
 </div>
 <div id="workshop-toast" aria-live="polite"></div>
