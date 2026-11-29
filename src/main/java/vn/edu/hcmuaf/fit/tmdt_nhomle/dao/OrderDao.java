@@ -119,6 +119,7 @@ public final class OrderDao {
         Double lat = null;
         Double lng = null;
         String deliveryNote = null;
+        String province = null, district = null, ward = null;
 
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT address_id, recipient_name, recipient_phone, address_line, ward, district, province,"
@@ -138,6 +139,9 @@ public final class OrderDao {
                     lat = la == null ? null : la.doubleValue();
                     lng = lo == null ? null : lo.doubleValue();
                     deliveryNote = rs.getString("delivery_note");
+                    province = rs.getString("province");
+                    district = rs.getString("district");
+                    ward = rs.getString("ward");
                 }
             }
         }
@@ -190,14 +194,24 @@ public final class OrderDao {
         }
 
         String paymentSummary = "Đã đặt cọc 30% (ZaloPay)";
-        int etaDays = productionDays != null && productionDays > 0 ? productionDays : 3;
+        // Production is already completed here; only carrier transit remains.
+        LocalDateTime deliveryEta = null;
+        if (addressId != null) {
+            try {
+                deliveryEta = new vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService()
+                        .preview(recipientName, recipientPhone, shippingAddress, province, district, ward).carrierEta();
+            } catch (IllegalArgumentException | vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService.ShippingUnavailable ignored) {
+                // An unavailable carrier preview must not undo finished production. ETA remains unknown.
+            }
+        }
+        Timestamp deliveryTimestamp = deliveryEta == null ? null : Timestamp.valueOf(deliveryEta);
         try (PreparedStatement ps = conn.prepareStatement(
                 "UPDATE orders SET status = ?, payment_status = ?, shipping_status = ?,"
-                        + " estimated_delivery_at = TIMESTAMPADD(DAY, ?, NOW()) WHERE order_id = ?")) {
+                        + " estimated_delivery_at = ? WHERE order_id = ?")) {
             ps.setString(1, OrderStatus.PROCESSING);
             ps.setString(2, paymentSummary);
             ps.setString(3, OrderStatus.SHIPPING_PREPARING);
-            ps.setInt(4, etaDays);
+            ps.setTimestamp(4, deliveryTimestamp);
             ps.setLong(5, orderId);
             ps.executeUpdate();
         }
@@ -226,7 +240,7 @@ public final class OrderDao {
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO shipments (order_id, shop_id, carrier, tracking_number, status,"
                         + " estimated_delivery_at, updated_at)"
-                        + " VALUES (?, ?, 'PrintKraft Express', ?, 'PREPARING', TIMESTAMPADD(DAY, ?, NOW()), NOW())",
+                        + " VALUES (?, ?, 'PrintKraft Express', ?, 'PREPARING', ?, NOW())",
                 Statement.RETURN_GENERATED_KEYS)) {
             ps.setLong(1, orderId);
             ps.setLong(2, shopId);
@@ -253,6 +267,7 @@ public final class OrderDao {
         order.setOrderId(orderId);
         order.setOrderCode(orderCode);
         order.setUserId(userId);
+        order.setEstimatedDeliveryAt(deliveryEta);
         order.setSubtotal(subtotal);
         order.setShippingFee(shippingFee);
         order.setTotalAmount(grandTotal);
