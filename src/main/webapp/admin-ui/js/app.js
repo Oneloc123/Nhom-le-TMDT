@@ -3,7 +3,7 @@ import { esc, icon } from "./components.js";
 import { currentRoute, renderLayout, routeTitles } from "./layout.js?v=finance-guide-20261129-r1";
 import { renderDashboard } from "./pages/dashboard.js?v=admin-dashboard-statistics-20261126-r1";
 import { initStatistics } from "./pages/statistics.js?v=admin-dashboard-statistics-20261126-r1";
-import { renderEntityDetail, renderOrders, renderProducts, renderQuotes, renderSellers, renderUsers } from "./pages/management.js";
+import { renderEntityDetail, renderOrders, renderProducts, renderQuotes, renderSellers, renderUsers } from "./pages/management.js?v=orders-date-filter-20261129-r1";
 import { renderReturnRefundDetail, renderReturnRefunds } from "./pages/returns.js?v=admin-ux-20261127-r1";
 import { renderBusinessQueue, renderBusinessQueueDetail } from "./pages/queues.js?v=finance-guide-20261129-r1";
 import { renderFinance } from "./pages/finance.js?v=finance-guide-20261129-r1";
