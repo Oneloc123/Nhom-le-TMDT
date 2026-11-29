@@ -136,7 +136,7 @@ public final class FinancialAllocationService {
         BigDecimal paymentAmount;
         String currency;
         try (PreparedStatement ps = conn.prepareStatement("""
-                SELECT o.total_amount, o.currency, o.payment_status, p.payment_id,
+                SELECT o.total_amount, o.currency, o.payment_status, o.status order_status, p.payment_id,
                        p.amount, p.status, p.payment_method
                 FROM orders o
                 JOIN payments p ON p.order_id = o.order_id
@@ -147,7 +147,8 @@ public final class FinancialAllocationService {
             ps.setLong(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy khoản COD của đơn hàng.");
-                if (!"COD (thanh toán khi nhận hàng)".equals(rs.getString("payment_status"))
+                if (!java.util.Set.of("Đang giao hàng", "Đã hoàn thành").contains(rs.getString("order_status"))
+                        || !"COD (thanh toán khi nhận hàng)".equals(rs.getString("payment_status"))
                         || !"PENDING".equalsIgnoreCase(rs.getString("status"))
                         || !"COD".equalsIgnoreCase(rs.getString("payment_method"))) {
                     throw new IllegalArgumentException("Đơn COD không ở trạng thái chờ đối soát.");
@@ -162,6 +163,17 @@ public final class FinancialAllocationService {
             }
         }
 
+        if (!DeliveryFinancePolicy.allDelivered(conn, orderId, false)) {
+            throw new IllegalArgumentException("Chỉ đối soát COD sau khi tất cả kiện hàng đã giao thành công và GHN đã xác minh.");
+        }
+        boolean simulated = DeliveryFinancePolicy.containsSimulatedShipment(conn, orderId);
+        if (simulated && (!GhnSimulatorPolicy.enabled() || !DeliveryFinancePolicy.allSimulated(conn, orderId)
+                || !GhnSimulatorPolicy.isSimulatorCarrier(carrier) || !reference.startsWith("SIM-COD-"))) {
+            throw new IllegalArgumentException("Đơn mô phỏng chỉ được đối soát ở staging bằng GHN Simulator và mã SIM-COD.");
+        }
+        if (!simulated && (GhnSimulatorPolicy.isSimulatorCarrier(carrier) || reference.startsWith("SIM-COD-"))) {
+            throw new IllegalArgumentException("Không dùng tham chiếu mô phỏng cho COD thật.");
+        }
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_cod_receipts
                     (order_id, payment_id, collected_amount, currency, carrier_name,
@@ -524,8 +536,12 @@ public final class FinancialAllocationService {
                 || !periodStart.withDayOfMonth(1).plusMonths(1).minusDays(1).equals(periodEnd)) {
             throw new IllegalArgumentException("Kỳ quyết toán phải là một tháng dương lịch đầy đủ.");
         }
-        if (!periodEnd.isBefore(LocalDate.now())) {
+        if (!periodEnd.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")))) {
             throw new IllegalArgumentException("Chỉ được quyết toán tháng đã kết thúc.");
+        }
+        try (PreparedStatement lock = conn.prepareStatement("SELECT setting_id FROM platform_finance_settings WHERE setting_id=1 FOR UPDATE");
+             ResultSet rs = lock.executeQuery()) {
+            if (!rs.next()) throw new IllegalArgumentException("Chưa cấu hình tài chính.");
         }
         try (PreparedStatement ps = conn.prepareStatement("""
                 SELECT settlement_id FROM seller_monthly_settlements
@@ -548,19 +564,22 @@ public final class FinancialAllocationService {
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) gross_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) gross_sales,
                     COALESCE((SELECT SUM(a.commission_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) commission_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) commission_sales,
                     COALESCE((SELECT SUM(a.seller_net_amount) FROM order_financial_allocations a
                               JOIN orders o ON o.order_id=a.order_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
                                 AND a.allocation_status='AVAILABLE'
                                 AND o.status='Đã hoàn thành'
-                                AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)),0) seller_sales,
+                                AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))),0) seller_sales,
                     COALESCE((SELECT SUM(r.refund_amount) FROM financial_refund_adjustments r
                               JOIN order_financial_allocations a ON a.allocation_id=r.allocation_id
                               WHERE a.shop_id=scope.shop_id AND a.currency=scope.currency
@@ -578,7 +597,8 @@ public final class FinancialAllocationService {
                     JOIN orders o ON o.order_id=a.order_id
                     WHERE a.allocation_status='AVAILABLE'
                       AND o.status='Đã hoàn thành'
-                      AND a.created_at<DATE_ADD(?, INTERVAL 1 DAY)
+                      AND GREATEST(a.created_at, COALESCE(o.completed_at, '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
+                                AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
                     GROUP BY a.shop_id, a.currency
                     UNION
                     SELECT a.shop_id, a.currency FROM financial_refund_adjustments r
@@ -635,8 +655,10 @@ public final class FinancialAllocationService {
                             UPDATE order_financial_allocations
                             SET allocation_status='SETTLED', settlement_id=?, settled_at=NOW()
                             WHERE shop_id=? AND currency=? AND allocation_status='AVAILABLE'
-                              AND created_at<DATE_ADD(?, INTERVAL 1 DAY)
-                              AND order_id IN (SELECT order_id FROM orders WHERE status='Đã hoàn thành')
+                              AND order_id IN (SELECT o.order_id FROM orders o WHERE o.status='Đã hoàn thành'
+                                  AND o.completed_at IS NOT NULL
+                                  AND NOT EXISTS (SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW')))
+                              AND GREATEST(created_at, COALESCE((SELECT o.completed_at FROM orders o WHERE o.order_id=order_financial_allocations.order_id), '9999-12-31'))<DATE_ADD(?, INTERVAL 1 DAY)
                             """)) {
                         update.setLong(1, settlementId);
                         update.setLong(2, shopId);
