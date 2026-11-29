@@ -315,6 +315,13 @@ public final class FinancialAdminDao {
         });
     }
 
+    public static void recordSimulatedPrintBalance(long orderId, long adminUserId) {
+        inTransaction(conn -> {
+            FinancialAllocationService.recordSimulatedPrintBalance(conn, orderId, adminUserId);
+            return null;
+        });
+    }
+
     public static int createMonthlySettlement(LocalDate periodStart, LocalDate periodEnd, long adminUserId) {
         return inTransaction(conn ->
                 FinancialAllocationService.createMonthlySettlements(conn, periodStart, periodEnd, adminUserId));
