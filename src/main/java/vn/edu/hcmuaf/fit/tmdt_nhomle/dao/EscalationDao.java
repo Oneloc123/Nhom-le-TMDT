@@ -146,7 +146,7 @@ public final class EscalationDao {
                 + "AND (? IS NULL OR o.order_code LIKE ? OR cu.full_name LIKE ? OR cu.email LIKE ? OR ps.shop_name LIKE ?) "
                 + "ORDER BY CASE e.status WHEN 'OPEN' THEN 0 WHEN 'IN_PROGRESS' THEN 1 ELSE 2 END, e.created_at DESC "
                 + "LIMIT 200";
-        String s = statusFilter == null || statusFilter.isBlank() ? null : statusFilter.trim().toUpperCase(java.util.Locale.ROOT);
+        String s = statusFilter == null || statusFilter.isBlank() ? null : statusFilter.trim().toUpperCase(Locale.ROOT);
         if (s != null && !Set.of("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED").contains(s)) s = null;
         String q = query == null || query.isBlank() ? null : query.trim().substring(0, Math.min(120, query.trim().length()));
         try (Connection c = Database.getConnection(); PreparedStatement p = c.prepareStatement(sql)) {

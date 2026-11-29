@@ -11,16 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Gemini generateContent REST client.
- * The API key is read only from the server environment and is never returned to the browser.
- */
 final class GeminiChatClient {
     private static final String API_KEY = readEnv("GEMINI_API_KEY");
     private static final String MODEL = modelName();
-    private static final int MAX_ATTEMPTS = 3;
+    private static final int MAX_ATTEMPTS = 2;
     private static final HttpClient HTTP = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
+            .connectTimeout(Duration.ofSeconds(5))
             .build();
 
     private GeminiChatClient() { }
@@ -74,7 +70,7 @@ final class GeminiChatClient {
             try {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(endpoint))
-                        .timeout(Duration.ofSeconds(30))
+                        .timeout(Duration.ofSeconds(12))
                         .header("x-goog-api-key", API_KEY)
                         .header("Content-Type", "application/json; charset=utf-8")
                         .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
@@ -143,10 +139,6 @@ final class GeminiChatClient {
         return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
-    /**
-     * Extracts candidates[0].content.parts[].text without introducing a JSON dependency.
-     * Handles escaped quotes, backslashes and Unicode escapes in JSON strings.
-     */
     private static String extractCandidateText(String json) {
         if (json == null) return null;
         int candidates = json.indexOf("\"candidates\"");

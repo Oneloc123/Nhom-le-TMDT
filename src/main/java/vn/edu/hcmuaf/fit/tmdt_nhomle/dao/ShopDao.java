@@ -86,6 +86,31 @@ public final class ShopDao {
         }
     }
 
+    /** Public catalog traversal; MAX_RESULTS remains applicable to the existing website search. */
+    public static List<Store> listPublicAfter(long afterId, int batchSize) {
+        List<Store> stores = new ArrayList<>();
+        try (Connection conn = Database.getConnection();
+             PreparedStatement ps = preparePublicCatalogPage(conn, afterId, batchSize)) {
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) stores.add(map(rs));
+            }
+            return stores;
+        } catch (SQLException error) {
+            throw DataAccessException.of(error);
+        }
+    }
+
+    static PreparedStatement preparePublicCatalogPage(Connection conn, long afterId, int batchSize) throws SQLException {
+        String sql = "SELECT " + columns(conn) + " FROM print_shops s WHERE s.shop_id > ?"
+                + " AND (s.verification_status = 'VERIFIED' OR s.verification_status IS NULL)"
+                + " AND (s.status IS NULL OR s.status NOT IN ('INACTIVE','BLOCKED'))"
+                + " ORDER BY s.shop_id ASC LIMIT ?";
+        PreparedStatement ps = conn.prepareStatement(sql);
+        ps.setLong(1, Math.max(0, afterId));
+        ps.setInt(2, Math.max(1, Math.min(batchSize, 200)));
+        return ps;
+    }
+
     private static String columns(Connection conn) throws SQLException {
         Set<String> available = new HashSet<>();
         DatabaseMetaData metadata = conn.getMetaData();

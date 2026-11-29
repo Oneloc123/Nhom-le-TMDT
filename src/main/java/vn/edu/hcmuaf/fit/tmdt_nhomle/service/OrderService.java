@@ -239,7 +239,7 @@ public class OrderService {
             } finally {
                 conn.setAutoCommit(true);
             }
-        } catch (java.sql.SQLException e) {
+        } catch (SQLException e) {
             throw vn.edu.hcmuaf.fit.tmdt_nhomle.db.DataAccessException.of(e);
         }
 

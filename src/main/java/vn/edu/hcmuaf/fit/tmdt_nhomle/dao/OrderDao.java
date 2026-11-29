@@ -4,6 +4,7 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.db.DataAccessException;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.db.Database;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.Order;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.OrderItem;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.model.OrderFilter;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.OrderStatus;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.ProductionUpdate;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.Shipment;
@@ -21,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -342,29 +344,87 @@ public final class OrderDao {
 
     /** Lịch sử mua hàng phân trang; items được nạp theo lô để tránh N+1 query. */
     public static List<Order> listByUser(long userId, int page, int pageSize) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, pageSize), 50);
-        String sql = "SELECT " + ORDER_COLUMNS + " FROM orders o"
-                + " LEFT JOIN addresses a ON a.address_id = o.address_id"
-                + " LEFT JOIN users u ON u.user_id = o.user_id"
-                + " WHERE o.user_id = ? ORDER BY o.placed_at DESC, o.order_id DESC"
-                + " LIMIT ? OFFSET ?";
+        return listByUser(userId, page, pageSize, OrderFilter.ALL);
+    }
+
+    /** Filter the entire user's history BEFORE sorting and pagination. */
+    public static List<Order> listByUser(long userId, int page, int pageSize, OrderFilter filter) {
         List<Order> orders = new ArrayList<>();
         try (Connection conn = Database.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, userId);
-            ps.setInt(2, safeSize);
-            ps.setInt(3, (safePage - 1) * safeSize);
+             PreparedStatement ps = prepareUserOrderSearch(conn, userId, page, pageSize, filter)) {
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    orders.add(mapOrder(rs));
-                }
+                while (rs.next()) orders.add(mapOrder(rs));
             }
             loadItemsForOrders(conn, orders);
         } catch (SQLException e) {
             throw DataAccessException.of(e);
         }
         return orders;
+    }
+
+    static PreparedStatement prepareUserOrderSearch(Connection conn, long userId, int page, int pageSize,
+                                                   OrderFilter filter) throws SQLException {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(Math.max(1, pageSize), 50);
+        OrderFilter effective = filter == null ? OrderFilter.ALL : filter;
+        var values = new ArrayList<String>();
+        String stage = stagePredicate(effective.stage(), values);
+        if (effective.stage() == OrderFilter.Stage.ALL && effective.payment() != OrderFilter.Payment.ALL)
+            stage = "NOT (" + cancelledPredicate(values) + ")";
+        String payment = switch (effective.payment()) {
+            case ALL -> "";
+            case PAID -> statusIn("payment_status", values, OrderStatus.PAYMENT_PAID, "PAID", "SUCCESS", "COMPLETED");
+            case UNPAID -> statusIn("payment_status", values, OrderStatus.PAYMENT_UNPAID, OrderStatus.PAYMENT_COD, "UNPAID", "PENDING", "COD");
+            case DEPOSIT -> {
+                String explicit = statusIn("payment_status", values, "DEPOSIT_PAID", "PARTIALLY_PAID");
+                values.add("ĐÃ ĐẶT CỌC%");
+                yield "(" + explicit + " OR UPPER(TRIM(COALESCE(o.payment_status, ''))) LIKE ?)";
+            }
+        };
+        String sql = "SELECT " + ORDER_COLUMNS + " FROM orders o"
+                + " LEFT JOIN addresses a ON a.address_id = o.address_id"
+                + " LEFT JOIN users u ON u.user_id = o.user_id"
+                + " WHERE o.user_id = ?"
+                + (stage.isEmpty() ? "" : " AND (" + stage + ")")
+                + (payment.isEmpty() ? "" : " AND (" + payment + ")")
+                + " ORDER BY o.placed_at DESC, o.order_id DESC"
+                + " LIMIT ? OFFSET ?";
+        PreparedStatement ps = conn.prepareStatement(sql);
+        int index = 1;
+        ps.setLong(index++, userId);
+        for (String value : values) ps.setString(index++, value);
+        ps.setInt(index++, safeSize);
+        ps.setLong(index, (long) (safePage - 1) * safeSize);
+        return ps;
+    }
+
+    private static String stagePredicate(OrderFilter.Stage stage, List<String> values) {
+        return switch (stage) {
+            case ALL -> "";
+            case CANCELLED -> cancelledPredicate(values);
+            case DELIVERED -> "NOT (" + cancelledPredicate(values) + ") AND " + deliveredPredicate(values);
+            case NOT_DELIVERED -> "NOT (" + cancelledPredicate(values) + ") AND NOT " + deliveredPredicate(values);
+            case SHIPPING -> "NOT (" + cancelledPredicate(values) + ") AND NOT " + deliveredPredicate(values)
+                    + " AND (" + statusIn("status", values, OrderStatus.SHIPPED, "SHIPPED", "SHIPPING", "IN_TRANSIT")
+                    + " OR " + statusIn("shipping_status", values, OrderStatus.SHIPPING_IN_TRANSIT,
+                    OrderStatus.SHIPPED, "Đã gửi", "Đã lấy hàng", "SHIPPED", "IN_TRANSIT", "DELIVERING") + ")";
+            case CONFIRMED -> statusIn("status", values, OrderStatus.CONFIRMED, "CONFIRMED");
+            case PROCESSING -> statusIn("status", values, OrderStatus.PROCESSING, "PROCESSING", "IN_PRODUCTION");
+            case PENDING_PAYMENT -> statusIn("status", values, OrderStatus.PENDING_PAYMENT, "PENDING_PAYMENT");
+        };
+    }
+    private static String cancelledPredicate(List<String> values) {
+        return statusIn("status", values, OrderStatus.CANCELLED, "Đã huỷ", "CANCELLED", "CANCELED");
+    }
+    private static String deliveredPredicate(List<String> values) {
+        return "(" + statusIn("status", values, OrderStatus.COMPLETED, "COMPLETED", "DELIVERED")
+                + " OR " + statusIn("shipping_status", values, OrderStatus.SHIPPING_DELIVERED,
+                "Đã giao hàng", "Giao thành công", "DELIVERED", "COMPLETED") + ")";
+    }
+    private static String statusIn(String column, List<String> values, String... statuses) {
+        for (String status : statuses) values.add(status.toUpperCase(Locale.ROOT));
+        return "UPPER(TRIM(COALESCE(o." + column + ", ''))) IN ("
+                + String.join(",", java.util.Collections.nCopies(statuses.length, "?")) + ")";
     }
 
     public static String ensureTrackingTokenForUser(long orderId, long userId) {
@@ -793,8 +853,8 @@ public final class OrderDao {
             ps.setString(4, recipientName);
             ps.setString(5, recipientPhone);
             ps.setString(6, shippingAddress);
-            if (shippingLatitude == null) ps.setNull(7, java.sql.Types.DECIMAL); else ps.setBigDecimal(7, java.math.BigDecimal.valueOf(shippingLatitude));
-            if (shippingLongitude == null) ps.setNull(8, java.sql.Types.DECIMAL); else ps.setBigDecimal(8, java.math.BigDecimal.valueOf(shippingLongitude));
+            if (shippingLatitude == null) ps.setNull(7, java.sql.Types.DECIMAL); else ps.setBigDecimal(7, BigDecimal.valueOf(shippingLatitude));
+            if (shippingLongitude == null) ps.setNull(8, java.sql.Types.DECIMAL); else ps.setBigDecimal(8, BigDecimal.valueOf(shippingLongitude));
             ps.setString(9, deliveryNoteSnapshot);
             ps.setString(10, generateTrackingToken());
             if (customPrintRequestId == null) ps.setNull(11, java.sql.Types.BIGINT);
