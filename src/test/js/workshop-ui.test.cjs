@@ -17,7 +17,7 @@ function createFormData(form) {
   };
 }
 
-async function renderPage({ pathname, search = "", responses, postResponse = { updated: true }, ghnSimulatorEnabled = false }) {
+async function renderPage({ pathname, search = "", responses, postResponse = { updated: true }, ghnSimulatorEnabled = false, ghnAutoEnabled = false }) {
   const listeners = {};
   const fetchCalls = [];
   const intervalCallbacks = [];
@@ -34,7 +34,7 @@ async function renderPage({ pathname, search = "", responses, postResponse = { u
   }
   let html = "";
   const root = {
-    dataset: { contextPath: "", ghnSimulatorEnabled: String(ghnSimulatorEnabled) },
+    dataset: { contextPath: "", ghnSimulatorEnabled: String(ghnSimulatorEnabled), ghnAutoEnabled: String(ghnAutoEnabled) },
     htmlWrites: 0,
     get innerHTML() { return html; },
     set innerHTML(value) { html = String(value); this.htmlWrites += 1; },
@@ -917,10 +917,11 @@ test("ready-to-ship order detail exposes shipping form and posts to /orders/item
   assert.equal(body.get("trackingNumber"), "GHN-999");
 });
 
-test("staging simulator defaults handoff and ignores manually entered tracking code", async () => {
+test("staging simulator and automatic GHN are selectable and automatic tracking is blank", async () => {
   const { root, listeners, fetchCalls } = await renderPage({
     pathname: "/workshop/orders",
     ghnSimulatorEnabled: true,
+    ghnAutoEnabled: true,
     search: "?shopId=6",
     responses: {
       "/workshop/api/session": { name: "Tân", email: "workshop01@example.test", shops: [{ id: 6, name: "Hanoi Layer Lab" }] },
@@ -946,12 +947,12 @@ test("staging simulator defaults handoff and ignores manually entered tracking c
   await listeners.click({ target: { closest: () => ({ dataset: { action: "order-detail", id: "10" } }) } });
   assert.match(root.innerHTML, /data-form="workshop-shipment"/);
   assert.match(root.innerHTML, /Bắt đầu giao hàng/);
-  assert.match(root.innerHTML, /name="carrier" value="GHN Simulator" readonly/);
-  assert.match(root.innerHTML, /name="trackingNumber" value="" placeholder="PKSIM-/);
+  assert.match(root.innerHTML, /option value="GHN Simulator"/);
+  assert.match(root.innerHTML, /option value="GHN_AUTO"/);
 
   const form = {
     dataset: { form: "workshop-shipment", id: "10" },
-    values: { carrier: "GHN", trackingNumber: "GHN-999", note: "Đã bàn giao bưu tá" }
+    values: { carrier: "GHN_AUTO", trackingNumber: "GHN-999", note: "Đã bàn giao bưu tá" }
   };
   await listeners.submit({
     target: { closest: () => form },
@@ -964,7 +965,7 @@ test("staging simulator defaults handoff and ignores manually entered tracking c
   assert.equal(post.url.pathname, "/workshop/api/orders/items/10/shipment");
   const body = new URLSearchParams(post.body);
   assert.equal(body.get("action"), "SHIP");
-  assert.equal(body.get("carrier"), "GHN Simulator");
+  assert.equal(body.get("carrier"), "GHN_AUTO");
   assert.equal(body.get("trackingNumber"), "");
 });
 
