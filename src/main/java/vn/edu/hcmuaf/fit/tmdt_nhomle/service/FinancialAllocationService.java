@@ -52,7 +52,7 @@ public final class FinancialAllocationService {
         insertPaymentReceiptLedger(conn, orderId, paymentId);
     }
 
-    private static void insertPaymentReceiptLedger(Connection conn, long orderId, long paymentId)
+    private static void insertCustomerReceiptLedger(Connection conn, long orderId, long paymentId)
             throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_ledger
@@ -74,6 +74,11 @@ public final class FinancialAllocationService {
             ps.executeUpdate();
         }
 
+    }
+
+    private static void insertPaymentReceiptLedger(Connection conn, long orderId, long paymentId)
+            throws SQLException {
+        insertCustomerReceiptLedger(conn, orderId, paymentId);
         // Delivery charges are tracked as a clearing liability, not part of platform commission.
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO financial_ledger
@@ -205,6 +210,118 @@ public final class FinancialAllocationService {
             if (ps.executeUpdate() != 1) throw new IllegalArgumentException("Không thể cập nhật trạng thái thu COD.");
         }
         allocatePaidOrder(conn, orderId, paymentId);
+    }
+
+    /** Validated deposit from the existing quote/custom-print payment records. */
+    public record PrintBalance(BigDecimal deposit, BigDecimal remaining, String source, long sourcePaymentId,
+                               String transactionRef, java.sql.Timestamp paidAt) { }
+
+    public static PrintBalance findPrintBalance(Connection conn, long orderId, BigDecimal total) throws SQLException {
+        String sql = """
+                SELECT 'QUOTE' source, p.quote_payment_id payment_id, p.amount, p.zp_trans_id, p.paid_at
+                FROM quote_requests r JOIN quote_payments p ON p.quote_request_id=r.quote_request_id AND p.user_id=r.user_id
+                WHERE r.order_id=? AND r.deposit_paid_at IS NOT NULL AND p.status='PAID'
+                    AND p.amount=r.deposit_amount AND p.paid_at IS NOT NULL AND COALESCE(p.zp_trans_id,'')<>''
+                UNION ALL
+                SELECT 'CUSTOM' source, p.custom_payment_id payment_id, p.amount, p.zp_trans_id, p.paid_at
+                FROM custom_print_requests r JOIN custom_print_payments p ON p.custom_request_id=r.custom_request_id AND p.user_id=r.user_id
+                WHERE r.order_id=? AND r.deposit_paid_at IS NOT NULL AND p.status='PAID'
+                    AND p.amount=r.deposit_amount AND p.paid_at IS NOT NULL AND COALESCE(p.zp_trans_id,'')<>''
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, orderId);
+            ps.setLong(2, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                BigDecimal deposit = rs.getBigDecimal("amount");
+                if (total == null || deposit == null || deposit.signum() <= 0 || deposit.compareTo(total)>=0) return null;
+                PrintBalance result = new PrintBalance(deposit, total.subtract(deposit), rs.getString("source"),
+                        rs.getLong("payment_id"), rs.getString("zp_trans_id"), rs.getTimestamp("paid_at"));
+                return rs.next() ? null : result;
+            }
+        }
+    }
+
+    /** Staging-only: reconcile the remaining print-job amount, preserving the real deposit amount and its source. */
+    public static void recordSimulatedPrintBalance(Connection conn, long orderId, long adminUserId) throws SQLException {
+        if (!GhnSimulatorPolicy.enabled()) throw new IllegalArgumentException("Chỉ hỗ trợ đối soát phần còn lại ở staging.");
+        BigDecimal total;
+        String currency;
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT total_amount,currency,status,payment_status FROM orders WHERE order_id=? FOR UPDATE
+                """)) {
+            ps.setLong(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || !java.util.Set.of("Đang giao hàng","Đã hoàn thành").contains(rs.getString("status"))
+                        || !"Đã đặt cọc 30% (ZaloPay)".equals(rs.getString("payment_status"))) {
+                    throw new IllegalArgumentException("Đơn không ở trạng thái chờ thu phần còn lại.");
+                }
+                total = rs.getBigDecimal("total_amount");
+                currency = rs.getString("currency");
+            }
+        }
+        if (!DeliveryFinancePolicy.allSimulated(conn, orderId)) {
+            throw new IllegalArgumentException("Chỉ đối soát sau khi mọi kiện mô phỏng đã giao thành công.");
+        }
+        PrintBalance balance = findPrintBalance(conn, orderId, total);
+        if (balance == null) throw new IllegalArgumentException("Không tìm thấy đúng một giao dịch đặt cọc đã xác minh.");
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM payments WHERE order_id=? AND status='PAID' LIMIT 1")) {
+            ps.setLong(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) throw new IllegalArgumentException("Đơn đã có giao dịch thu tiền cần đối chiếu thủ công.");
+            }
+        }
+        long depositId = insertPrintPayment(conn, orderId, "ZaloPay", "ZALOPAY_DEPOSIT",
+                "PRINT-DEPOSIT-" + balance.source() + "-" + balance.sourcePaymentId(),
+                balance.transactionRef(), balance.deposit(), balance.paidAt());
+        String reference = "SIM-COD-BALANCE-" + orderId;
+        long remainderId = insertPrintPayment(conn, orderId, "COD", "COD",
+                reference, reference, balance.remaining(), new java.sql.Timestamp(System.currentTimeMillis()));
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO financial_cod_receipts(order_id,payment_id,collected_amount,currency,carrier_name,
+                    carrier_reference,received_by_user_id,received_at,note,created_at)
+                VALUES(?,?,?,?,?,?,?,NOW(),?,NOW())
+                """)) {
+            ps.setLong(1, orderId);
+            ps.setLong(2, remainderId);
+            ps.setBigDecimal(3, balance.remaining());
+            ps.setString(4, currency == null ? "VND" : currency);
+            ps.setString(5, GhnSimulatorPolicy.CARRIER);
+            ps.setString(6, reference);
+            ps.setLong(7, adminUserId);
+            ps.setString(8, "Đối soát phần còn lại mô phỏng, không có chuyển khoản thực tế.");
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE orders SET payment_status='Đã thanh toán' WHERE order_id=? AND payment_status='Đã đặt cọc 30% (ZaloPay)'")) {
+            ps.setLong(1, orderId);
+            if (ps.executeUpdate()!=1) throw new IllegalArgumentException("Đơn đã được đối soát.");
+        }
+        // Deposit receipt only; shipping clearing and seller allocation are recorded exactly once on final collection.
+        insertCustomerReceiptLedger(conn, orderId, depositId);
+        allocatePaidOrder(conn, orderId, remainderId);
+    }
+
+    private static long insertPrintPayment(Connection conn, long orderId, String method, String provider,
+            String reference, String externalReference, BigDecimal amount, java.sql.Timestamp paidAt) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO payments(order_id,payment_method,provider,provider_transaction_ref,provider_transaction_no,
+                    amount,status,paid_at,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,'PAID',?,NOW(),NOW())
+                """, java.sql.Statement.RETURN_GENERATED_KEYS)) {
+            ps.setLong(1, orderId);
+            ps.setString(2, method);
+            ps.setString(3, provider);
+            ps.setString(4, reference);
+            ps.setString(5, externalReference);
+            ps.setBigDecimal(6, amount);
+            ps.setTimestamp(7, paidAt);
+            ps.executeUpdate();
+            try (ResultSet rs = ps.getGeneratedKeys()) {
+                if (!rs.next()) throw new SQLException("Không lấy được mã giao dịch.");
+                return rs.getLong(1);
+            }
+        }
     }
 
     /** Record a successful refund for one order item, using its commission snapshot. */
