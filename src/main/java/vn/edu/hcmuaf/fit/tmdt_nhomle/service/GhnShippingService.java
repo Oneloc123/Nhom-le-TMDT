@@ -1,6 +1,9 @@
 package vn.edu.hcmuaf.fit.tmdt_nhomle.service;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
+import java.text.Normalizer;
+import java.util.Locale;
 import com.google.gson.JsonParser;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.util.Json;
 
@@ -19,6 +22,7 @@ public final class GhnShippingService {
     private static final String PREVIEW_PATH = "/shiip/public-api/v2/shipping-order/preview";
     private static final String UNAVAILABLE = "GHN chưa thể tính phí vận chuyển lúc này. Vui lòng thử lại.";
     private static final String UNSUPPORTED = "GHN chưa báo được giá cho địa chỉ này. Vui lòng kiểm tra địa chỉ hoặc chọn địa chỉ khác.";
+    private static final System.Logger LOG = System.getLogger(GhnShippingService.class.getName());
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3)).build();
 
@@ -35,15 +39,25 @@ public final class GhnShippingService {
         String token = config.token(), shopId = config.shopId(), host = config.host();
         boolean twoLevelAddress = district == null || district.isBlank();
         Map<String, Object> parcel = new LinkedHashMap<>();
-        parcel.put("from_address", "Đại học Nông Lâm, Linh Xuân, Thủ Đức, TP. Hồ Chí Minh");
-        parcel.put("from_province_name", "Hồ Chí Minh");
-        parcel.put("from_district_name", "Thành Phố Thủ Đức");
-        parcel.put("from_ward_name", "Phường Linh Xuân");
+        // Default to the warehouse registered on this exact checkout ShopId.
+        // Existing deployments can explicitly retain the old campus pickup route.
+        if ("true".equalsIgnoreCase(System.getenv("GHN_CHECKOUT_USE_CAMPUS_ADDRESS"))) {
+            parcel.put("from_address", "Đại học Nông Lâm, Linh Xuân, Thủ Đức, TP. Hồ Chí Minh");
+            parcel.put("from_province_name", "Hồ Chí Minh");
+            parcel.put("from_district_name", "Thành Phố Thủ Đức");
+            parcel.put("from_ward_name", "Phường Linh Xuân");
+        }
         parcel.put("to_name", name);
         parcel.put("to_phone", phone != null && phone.startsWith("+84") ? "0" + phone.substring(3) : phone);
         parcel.put("to_address", address);
-        parcel.put("to_province_name", province);
-        parcel.put("to_ward_name", ward);
+        if (twoLevelAddress) {
+            var canonical = resolveNewAddress(config, province, ward);
+            parcel.put("to_province_name", canonical.province());
+            parcel.put("to_ward_name", canonical.ward());
+        } else {
+            parcel.put("to_province_name", province);
+            parcel.put("to_ward_name", ward);
+        }
         parcel.put("is_new_to_address", twoLevelAddress);
         if (!twoLevelAddress) parcel.put("to_district_name", district);
         parcel.put("content", "Đơn hàng PrintKraft");
@@ -63,17 +77,109 @@ public final class GhnShippingService {
                 .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(parcel))).build();
         try {
             var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 400 || response.statusCode() == 422) {
-                throw new IllegalArgumentException(UNSUPPORTED);
+            if (response.statusCode() != 200) throw previewFailure(response.statusCode(), response.body());
+            try {
+                return readQuote(response.body());
+            } catch (ShippingUnavailable ex) {
+                throw previewFailure(200, response.body());
             }
-            if (response.statusCode() != 200) throw new ShippingUnavailable(UNAVAILABLE);
-            return readQuote(response.body());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new ShippingUnavailable(UNAVAILABLE);
         } catch (IOException error) {
             throw new ShippingUnavailable(UNAVAILABLE);
         }
+    }
+
+    record AddressNames(String province, String ward) {}
+
+    private static AddressNames resolveNewAddress(GhnConfig.Credentials config, String province, String ward) {
+        JsonArray provinces = masterData(config, "/shiip/public-api/v3/master-data/province/all?limit=200");
+        JsonObject p = findName(provinces, province);
+        if (p == null) throw new IllegalArgumentException("GHN chưa nhận diện tỉnh/thành phố đã chọn.");
+        String id = jsonString(p, "_id");
+        if (!id.matches("[1-9][0-9]*")) throw new ShippingUnavailable(UNAVAILABLE);
+        JsonArray wards = masterData(config, "/shiip/public-api/v3/master-data/ward/all-by-province-id?province_id=" + id + "&limit=200");
+        JsonObject w = findName(wards, ward);
+        if (w == null) throw new IllegalArgumentException("GHN chưa nhận diện phường/xã đã chọn trong tỉnh này.");
+        return new AddressNames(jsonString(p, "name"), jsonString(w, "name"));
+    }
+
+    private static JsonArray masterData(GhnConfig.Credentials config, String path) {
+        var req = HttpRequest.newBuilder(URI.create(config.host()+path))
+                .timeout(Duration.ofSeconds(5)).header("Token",config.token())
+                .header("ShopId",config.shopId()).GET().build();
+        try {
+            var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode()!=200) throw previewFailure(response.statusCode(),response.body());
+            var root = JsonParser.parseString(response.body()).getAsJsonObject();
+            if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonArray())
+                throw previewFailure(response.statusCode(),response.body());
+            return root.getAsJsonArray("data");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ShippingUnavailable(UNAVAILABLE);
+        } catch (IOException | com.google.gson.JsonParseException | IllegalStateException ex) {
+            throw new ShippingUnavailable(UNAVAILABLE);
+        }
+    }
+
+    static JsonObject findName(JsonArray rows, String input) {
+        String key = nameKey(input);
+        if (key.isEmpty()) return null;
+        JsonObject match = null;
+        for (var row : rows) {
+            if (!row.isJsonObject()) continue;
+            var obj = row.getAsJsonObject();
+            if (!"1".equals(jsonString(obj,"status")) || jsonString(obj,"name").isBlank()) continue;
+            boolean matches = key.equals(nameKey(jsonString(obj,"name")));
+            if (!matches && obj.has("extension_names") && obj.get("extension_names").isJsonArray()) {
+                for (var alias : obj.getAsJsonArray("extension_names")) {
+                    if (alias.isJsonPrimitive() && key.equals(nameKey(alias.getAsString()))) { matches = true; break; }
+                }
+            }
+            if (matches) {
+                if (match != null) return null; // no guess when the catalogue is ambiguous
+                match = obj;
+            }
+        }
+        return match;
+    }
+
+    static String nameKey(String value) {
+        if (value == null) return "";
+        return Normalizer.normalize(value.toLowerCase(Locale.ROOT).replace('đ','d'), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").replaceAll("[^a-z0-9]+"," ").trim()
+                .replaceFirst("^(thanh pho|tp|tinh|phuong|p|xa|thi tran)\\s+", "").trim();
+    }
+
+    // Never expose raw carrier messages, request bodies, credentials or customer details in logs/UI.
+    static RuntimeException previewFailure(int httpStatus, String body) {
+        String code = "", message = "";
+        try {
+            var root = JsonParser.parseString(body).getAsJsonObject();
+            code = jsonString(root,"code_message").toUpperCase(Locale.ROOT);
+            message = jsonString(root,"message").toLowerCase(Locale.ROOT);
+        } catch (RuntimeException ignored) {}
+        String category;
+        RuntimeException error;
+        if ("CLIENT_NOT_OWNER_OF_SHOP".equals(code) || message.contains("not owner") || message.contains("không thuộc shop") || message.contains("không sở hữu")) {
+            category="SHOP_MISMATCH"; error=new ShippingUnavailable("GHN: Token không thuộc Shop ID đã cấu hình. Hãy kiểm tra đúng cặp tài khoản.");
+        } else if (httpStatus==401 || httpStatus==403 || message.contains("authorization") || message.contains("token invalid") || message.contains("ip not allowed")) {
+            category="AUTH"; error=new ShippingUnavailable("GHN từ chối xác thực. Kiểm tra token, Shop ID, staging/production và giới hạn IP.");
+        } else if ("PHONE_INVALID".equals(code) || message.contains("phone invalid") || message.contains("số điện thoại")) {
+            category="PHONE"; error=new IllegalArgumentException("GHN không chấp nhận số điện thoại người gửi hoặc người nhận. Kiểm tra số điện thoại thật, hợp lệ.");
+        } else if ("ROUTE_NOT_FOUND_SERVICE".equals(code) || "SERVICE_NOT_FOUND_CONFIG_FEE".equals(code) || message.contains("route not found") || message.contains("config fee")) {
+            category="ROUTE"; error=new IllegalArgumentException("GHN chưa có tuyến hoặc bảng phí cho địa chỉ lấy/giao hàng và dịch vụ đã chọn.");
+        } else if (code.contains("WARD") || code.contains("DISTRICT") || code.contains("PROVINCE") || message.contains("ward") || message.contains("district") || message.contains("province") || message.contains("địa chỉ")) {
+            category="ADDRESS"; error=new IllegalArgumentException(UNSUPPORTED);
+        } else if (httpStatus==400 || httpStatus==422) {
+            category="VALIDATION"; error=new IllegalArgumentException("GHN từ chối dữ liệu tính phí (HTTP "+httpStatus+"). Kiểm tra thông tin shop, địa chỉ và số điện thoại.");
+        } else {
+            category="UNAVAILABLE"; error=new ShippingUnavailable(UNAVAILABLE);
+        }
+        LOG.log(System.Logger.Level.WARNING,"GHN checkout rejected: HTTP {0}, category {1}",httpStatus,category);
+        return error;
     }
 
     /** Avoid scheduled polling noise before GHN credentials are configured. */
