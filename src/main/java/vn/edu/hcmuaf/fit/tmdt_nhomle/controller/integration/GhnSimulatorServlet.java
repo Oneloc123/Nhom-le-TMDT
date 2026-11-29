@@ -1,0 +1,111 @@
+package vn.edu.hcmuaf.fit.tmdt_nhomle.controller.integration;
+
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.dao.DeliveryAutomationDao;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.db.Database;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.util.Csrf;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.util.Json;
+
+import java.io.IOException;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Admin-only via AuthFilter; independent shipper UI for staging data. */
+@WebServlet("/admin/ghn-simulator")
+public final class GhnSimulatorServlet extends HttpServlet {
+    private static final Map<String, String> LABELS = Map.of(
+            "picked", "Đã lấy hàng", "transporting", "Đang vận chuyển",
+            "delivering", "Đang giao hàng", "delivered", "Giao thành công",
+            "delivery_fail", "Giao thất bại", "returned", "Đã hoàn hàng");
+
+    private boolean available(HttpServletResponse response) throws IOException {
+        response.setHeader("Cache-Control", "no-store");
+        if (!GhnSimulatorPolicy.enabled()) {
+            response.sendError(404);
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        if (!available(response)) return;
+        List<Map<String, Object>> shipments = new ArrayList<>();
+        List<Map<String, Object>> events = new ArrayList<>();
+        try (var conn = Database.getConnection()) {
+            try (var ps = conn.prepareStatement(
+                    "SELECT sh.shipment_id, o.order_code, sh.tracking_number, sh.status, "
+                    + "sh.carrier_status_code, sh.receipt_status, sh.receipt_deadline_at, "
+                    + "COALESCE(s.shop_name,'Xưởng') shop_name FROM shipments sh "
+                    + "JOIN orders o ON o.order_id=sh.order_id LEFT JOIN print_shops s ON s.shop_id=sh.shop_id "
+                    + "WHERE sh.carrier_provider='GHN' AND UPPER(sh.tracking_number) LIKE 'PKSIM-%' "
+                    + "ORDER BY sh.shipment_id DESC LIMIT 100"); var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (String field : List.of("shipment_id", "order_code", "tracking_number",
+                            "status", "carrier_status_code", "receipt_status", "receipt_deadline_at", "shop_name")) {
+                        row.put(field, rs.getString(field));
+                    }
+                    List<Map<String, String>> actions = new ArrayList<>();
+                    GhnSimulatorPolicy.nextStatuses(rs.getString("carrier_status_code"), rs.getString("status"))
+                            .stream().sorted().forEach(code -> actions.add(Map.of("code", code, "label", LABELS.get(code))));
+                    row.put("actions", actions);
+                    shipments.add(row);
+                }
+            }
+            try (var ps = conn.prepareStatement(
+                    "SELECT provider_order_code, external_status, processing_status, error_message, received_at "
+                    + "FROM carrier_webhook_events WHERE provider='GHN' AND UPPER(provider_order_code) LIKE 'PKSIM-%' "
+                    + "ORDER BY event_id DESC LIMIT 30"); var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (String field : List.of("provider_order_code", "external_status", "processing_status", "error_message", "received_at")) {
+                        row.put(field, rs.getString(field));
+                    }
+                    events.add(row);
+                }
+            }
+        } catch (SQLException e) {
+            throw new ServletException("Không tải được danh sách vận đơn mô phỏng.", e);
+        }
+        request.setAttribute("shipments", shipments);
+        request.setAttribute("events", events);
+        request.setAttribute("csrfToken", Csrf.ensureToken(request));
+        request.getRequestDispatcher("/WEB-INF/dev/ghn-simulator.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (!available(response)) return;
+        request.setCharacterEncoding("UTF-8");
+        if (!Csrf.validate(request)) {
+            response.sendError(403);
+            return;
+        }
+        String code = request.getParameter("trackingNumber");
+        String status = request.getParameter("status");
+        if (!GhnSimulatorPolicy.isSimulatorCode(code) || status == null || !LABELS.containsKey(status)) {
+            response.sendError(400, "Mã vận đơn hoặc trạng thái mô phỏng không hợp lệ.");
+            return;
+        }
+        String time = Instant.now().toString();
+        String payload = Json.stringify(Map.of("OrderCode", code, "Type", "switch_status",
+                "Status", status, "Time", time, "Source", "SIMULATOR"));
+        try {
+            var result = DeliveryAutomationDao.processSimulatedGhnEvent(code, status, time, payload);
+            response.sendRedirect(request.getContextPath() + "/admin/ghn-simulator?result=" + result.name());
+        } catch (IllegalArgumentException e) {
+            response.sendError(400, "Sự kiện mô phỏng không hợp lệ.");
+        }
+    }
+}
