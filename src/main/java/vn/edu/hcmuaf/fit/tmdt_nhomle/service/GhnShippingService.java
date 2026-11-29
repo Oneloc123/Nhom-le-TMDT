@@ -99,12 +99,18 @@ public final class GhnShippingService {
 
     public record CreatedShipment(String orderCode, java.time.LocalDateTime eta) {}
 
+    public static boolean automaticCreationEnabled() {
+        var config=GhnConfig.checkout();
+        String env=System.getenv("GHN_ENV");
+        return config.configured() && "staging".equals(config.environment())
+                && env!=null && "staging".equalsIgnoreCase(env.trim());
+    }
+
     /** Staging-only automatic creation. The same client code is reused after a timeout or DB rollback. */
     public static CreatedShipment createShipment(String clientCode, String name, String phone, String address,
             String province, String district, String ward, int codAmount) {
         var config = GhnConfig.checkout();
-        if (!config.configured() || !"staging".equals(config.environment())
-                || !"staging".equalsIgnoreCase(System.getenv("GHN_ENV"))) {
+        if (!automaticCreationEnabled()) {
             throw new IllegalArgumentException("Tạo vận đơn tự động chỉ được bật với GHN staging và cấu hình hợp lệ.");
         }
         if (name == null || name.isBlank() || phone == null || phone.isBlank() || address == null || address.isBlank()
