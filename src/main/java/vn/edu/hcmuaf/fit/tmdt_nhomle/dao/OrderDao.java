@@ -245,7 +245,7 @@ public final class OrderDao {
             ps.setLong(1, orderId);
             ps.setLong(2, shopId);
             ps.setString(3, "PKSHIP-" + orderCode);
-            ps.setInt(4, etaDays);
+            ps.setTimestamp(4, deliveryTimestamp);
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 shipmentId = keys.next() ? keys.getLong(1) : -1L;
