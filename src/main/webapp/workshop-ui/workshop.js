@@ -251,7 +251,7 @@ function revenue(data) {
   const settlements = (data.settlements || []).map(row => `<tr><td><strong>${esc(row.periodStart)} – ${esc(row.periodEnd)}</strong><span class="subtext">${row.payoutReference ? `Mã chi: ${esc(row.payoutReference)}` : "Chưa có mã chi"}</span></td><td>${money(row.grossRevenue)}</td><td>${money(row.platformFee)}</td><td>${money(row.refundAmount)}</td><td>${money(row.netRevenue)}</td><td>${pill(row.status, statusTone(row.status))}</td></tr>`).join("");
   const moneyCard = (label, value, detail, iconMarkup) => `<article class="metric"><span class="metric-mark">${iconMarkup}</span><div class="metric-label">${esc(label)}</div><div class="metric-value">${money(value)}</div><div class="metric-detail">${esc(detail)}</div></article>`;
   return `${heading("WORKSHOP REVENUE", "Doanh thu xưởng", "Số liệu chỉ ghi nhận đơn đã thanh toán và đã tạo phân bổ tài chính; không cộng phí vận chuyển vào doanh thu sản phẩm.")}
-    <div class="metric-grid">${moneyCard("Doanh thu sản phẩm",summary.grossRevenue,"Tổng trước phí nền tảng",icons.revenue)}${moneyCard("Doanh thu thuần",summary.netRevenue,"Sau phí nền tảng",icons.completed)}${moneyCard("Chờ quyết toán",summary.availableRevenue,"Đủ điều kiện vào kỳ tiếp theo",icons.active)}${moneyCard("Đã quyết toán",summary.settledRevenue,"Đã đưa vào các kỳ chi trả",icons.fees)}</div>
+    <div class="metric-grid">${moneyCard("Doanh thu sản phẩm",summary.grossRevenue,"Sau điều chỉnh hoàn tiền, trước phí nền tảng",icons.revenue)}${moneyCard("Doanh thu thuần",summary.netRevenue,"Sau phí và điều chỉnh hoàn tiền",icons.completed)}${moneyCard("Đang giữ",summary.heldRevenue,"Đơn chưa hoàn tất hoặc có tranh chấp",icons.active)}${moneyCard("Chờ quyết toán",summary.availableRevenue,"Trước bù trừ hoàn tiền; đủ điều kiện khi đến kỳ",icons.active)}${moneyCard("Chờ chi trả",summary.pendingPayoutRevenue,"Kỳ quyết toán READY, chưa chuyển tiền",icons.fees)}${moneyCard("Đã chi trả",summary.settledRevenue,"Chỉ tính kỳ PAID",icons.completed)}${moneyCard("Khoản thu hồi mở",summary.openRecovery,"Sẽ bù trừ trong kỳ quyết toán",icons.fees)}</div>
     <div class="lower-grid">${panel("Doanh thu 12 tháng gần nhất", "So sánh doanh thu gộp và doanh thu thuần.", months ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Tháng</th><th>Doanh thu gộp</th><th>Doanh thu thuần</th></tr></thead><tbody>${months}</tbody></table></div>` : empty("Chưa có doanh thu theo tháng."))}${panel("Các kỳ quyết toán", "Theo dõi số tiền, hoàn trả và trạng thái chi trả.", settlements ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kỳ</th><th>Doanh thu</th><th>Phí</th><th>Hoàn trả</th><th>Thực nhận</th><th>Trạng thái</th></tr></thead><tbody>${settlements}</tbody></table></div>` : empty("Chưa có kỳ quyết toán."))}</div>`;
 }
 
@@ -1089,10 +1089,12 @@ function modalMarkup() {
     || carrierLabelNormalized.includes("GIAO HANG NHANH");
   const carrierDeliveryVerified = Boolean(firstShipment?.carrierDeliveryVerifiedAt);
   const shipmentAlreadyHandedOff = ["SHIPPED", "IN_TRANSIT", "ĐÃ GỬI", "ĐANG VẬN CHUYỂN"].includes(shipmentState);
-  const shipmentNeedsHandoff = !firstShipment || (!shipmentAlreadyHandedOff && !shipmentWasDelivered);
-  const canStartShopShipment = currentProgress >= 100
-    && (["Đang xử lý", "Đã xác nhận"].includes(item.orderStatus)
-      || (item.orderStatus === "Đang giao hàng" && shipmentNeedsHandoff));
+  const shipmentReturned = ["RETURNED", "ĐÃ TRẢ", "ĐÃ HOÀN"].includes(shipmentState);
+  const shipmentFailed = ["FAILED", "GIAO THẤT BẠI"].includes(shipmentState);
+  const simulatedShipment = carrierLabelNormalized === "GHN SIMULATOR";
+  const shipmentNeedsHandoff = !firstShipment || (!shipmentAlreadyHandedOff && !shipmentWasDelivered && !shipmentReturned && !(shipmentFailed && simulatedShipment));
+  const canStartShopShipment = currentProgress >= 100 && shipmentNeedsHandoff
+    && ["Đang xử lý", "Đã xác nhận", "Đang giao hàng"].includes(item.orderStatus);
   const receiptLabel = ({
     WAITING: "Chờ khách xác nhận nhận hàng",
     DISPUTED: "Khách đã gửi khiếu nại giao hàng",
@@ -1120,6 +1122,8 @@ function modalMarkup() {
         <label>Ghi chú giao hàng<input name="note" maxlength="500" placeholder="Ví dụ: Đã bàn giao cho đơn vị vận chuyển"></label>
         <div class="form-actions progress-submit"><button class="primary small-button" type="submit" value="SHIP">Bắt đầu giao hàng</button></div>
       </form></section>`;
+  } else if (shipmentReturned || (shipmentFailed && shipmentIsGhn)) {
+    shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">CARRIER EXCEPTION</span><h3>${shipmentReturned ? "Kiện hàng đã hoàn" : "Giao hàng thất bại"}</h3><p>${shipmentReturned ? "Liên hệ Admin để xử lý đơn và hoàn tiền nếu cần." : "Chờ hãng vận chuyển giao lại hoặc hoàn kiện; không tự xác nhận đã giao."}</p></div></div></section>`;
   } else if (item.orderStatus === "Đang giao hàng" && shipmentWasDelivered && shipmentIsGhn && !carrierDeliveryVerified) {
     shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">GHN DELIVERY VERIFICATION</span><h3>Xưởng khai báo đã giao — chờ GHN xác minh</h3><p>Workshop không thể tự xác nhận trạng thái giao thành công cho vận đơn GHN.</p></div></div>
       <p class="notice warning">Hệ thống chưa nhận được bằng chứng trạng thái delivered từ GHN. Trạng thái và thời hạn xác nhận 72 giờ chỉ được thiết lập sau khi GHN xác minh.</p></section>`;
