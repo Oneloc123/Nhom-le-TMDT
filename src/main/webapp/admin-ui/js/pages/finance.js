@@ -85,7 +85,7 @@ function codPage(rows) {
       <tbody>${rows.length ? rows.map(row => `<tr>
         <td class="cell-primary">${esc(row.orderCode)}</td><td>${esc(row.shops || "—")}</td>
         <td class="cell-number">${money(row.amount)}</td><td>${dateTime(row.createdAt)}</td>
-        <td><button class="button small" data-action="finance-cod-receive" data-id="${esc(row.orderId)}">Xác nhận tiền COD đã về</button></td>
+        <td>${row.simulated ? "Đối soát tại GHN Simulator" : row.canReconcile ? `<button class="button small" data-action="finance-cod-receive" data-id="${esc(row.orderId)}">Xác nhận tiền COD đã về</button>` : "Chờ giao đủ kiện hàng"}</td>
       </tr>`).join("") : emptyRow(5, "Không có đơn COD nào đang chờ đối soát.")}</tbody>
     </table></div>
   </section>`;
