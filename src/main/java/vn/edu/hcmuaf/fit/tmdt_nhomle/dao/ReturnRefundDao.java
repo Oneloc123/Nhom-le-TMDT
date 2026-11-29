@@ -27,7 +27,7 @@ import java.util.Set;
 public final class ReturnRefundDao {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Set<String> NON_RELEASABLE_STATUSES = Set.of(
-            "SUBMITTED", "UNDER_REVIEW", "AWAITING_RETURN_SHIPMENT", "RETURN_RECEIVED",
+            "SUBMITTED", "UNDER_REVIEW", "AWAITING_RETURN_SHIPMENT", "RETURN_SHIPPED", "RETURN_RECEIVED",
             "REFUND_PROCESSING", "REFUND_FAILED", "REFUNDED");
     private ReturnRefundDao() { }
 
@@ -295,7 +295,7 @@ public final class ReturnRefundDao {
 
     public static List<Map<String, Object>> listForAdmin(String status, String query) {
         Set<String> statuses = Set.of("SUBMITTED", "UNDER_REVIEW", "AWAITING_RETURN_SHIPMENT",
-                "RETURN_RECEIVED", "REFUND_PROCESSING", "REFUND_FAILED", "REFUNDED", "REJECTED", "WITHDRAWN");
+                "RETURN_SHIPPED", "RETURN_RECEIVED", "REFUND_PROCESSING", "REFUND_FAILED", "REFUNDED", "REJECTED", "WITHDRAWN");
         String s = status == null || status.isBlank() || "ALL".equalsIgnoreCase(status) ? null : status.trim().toUpperCase(Locale.ROOT);
         if (s != null && !statuses.contains(s)) throw new IllegalArgumentException("Bộ lọc trạng thái không hợp lệ.");
         String q = query == null || query.isBlank() ? null : query.trim().substring(0, Math.min(120, query.trim().length()));
@@ -416,6 +416,19 @@ public final class ReturnRefundDao {
                     }
                 }
                 if ("refund_complete".equals(actionName)) {
+                    // COD orders and print-job balances must be reconciled before recording a successful refund.
+                    try (PreparedStatement p = c.prepareStatement(
+                            "SELECT o.payment_status, COALESCE(SUM(CASE WHEN p.status='PAID' THEN p.amount ELSE 0 END),0) collected"
+                            + " FROM orders o JOIN order_items oi ON oi.order_id=o.order_id"
+                            + " LEFT JOIN payments p ON p.order_id=o.order_id"
+                            + " WHERE oi.order_item_id=? GROUP BY o.order_id,o.payment_status")) {
+                        p.setLong(1, orderItemId);
+                        try (ResultSet r = p.executeQuery()) {
+                            if (!r.next() || !"Đã thanh toán".equals(r.getString("payment_status"))
+                                    || r.getBigDecimal("collected").signum()<=0)
+                                throw new IllegalArgumentException("Cần xác minh tiền đã thu về PrintKraft trước khi ghi nhận hoàn tiền.");
+                        }
+                    }
                     try (PreparedStatement p = c.prepareStatement("UPDATE return_refund_requests SET resolution_method=?,"
                             + "refund_reference=?,resolved_at=NOW(),decided_by_user_id=?,updated_at=NOW() WHERE request_id=?")) {
                         p.setString(1, refundMethod); p.setString(2, refundReference.trim()); p.setLong(3, adminId); p.setLong(4, requestId); p.executeUpdate();
