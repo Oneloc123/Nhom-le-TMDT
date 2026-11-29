@@ -74,7 +74,8 @@ public class OrderService {
                 if (quoted && !CustomPrintWorkflowDao.quoteIsStillValid(conn, request.id())) {
                     throw new IllegalArgumentException("Báo giá đã hết hạn. Hãy gửi yêu cầu báo giá mới.");
                 }
-                BigDecimal shippingFee = confirmShippingFee(shipping, confirmedFee);
+                var shippingQuote = confirmShippingQuote(shipping, confirmedFee);
+                BigDecimal shippingFee = shippingQuote.fee();
                 requireActiveDesignFile(conn, request, user.getId());
                 String shopName = shopNameForOrder(conn, request.shopId());
                 BigDecimal totalPrice;
@@ -107,11 +108,7 @@ public class OrderService {
                         shipping.recipientPhone(), shipping.shippingAddress(), shipping.latitude(), shipping.longitude(),
                         shipping.deliveryNote(), List.of(item), subtotal, shippingFee, CURRENCY,
                         request.id());
-                try (var ps = conn.prepareStatement("UPDATE orders SET estimated_delivery_at=TIMESTAMPADD(DAY,?,NOW())"
-                        + " WHERE order_id=? AND user_id=?")) {
-                    ps.setInt(1, estimatedProductionDays); ps.setLong(2, order.getOrderId()); ps.setLong(3, user.getId());
-                    if (ps.executeUpdate() != 1) throw new SQLException("Không lưu được hạn giao dự kiến của đơn in 3D.");
-                }
+                saveDeliveryEta(conn, order, shippingQuote.deliveryEta(estimatedProductionDays));
                 try (var ps = conn.prepareStatement("UPDATE custom_print_requests SET order_id=?,status='ORDER_CREATED',"
                         + "accepted_at=IF(workflow_type='QUOTE',NOW(),accepted_at),updated_at=NOW()"
                         + " WHERE custom_request_id=? AND user_id=? AND order_id IS NULL AND status=?")) {
@@ -180,7 +177,8 @@ public class OrderService {
 
         ShippingDetails shipping = resolveShipping(user, addressId, manualPhone,
                 manualProvince, manualWard, manualAddressLine, manualRecipient);
-        BigDecimal shippingFee = confirmShippingFee(shipping, confirmedFee);
+        var shippingQuote = confirmShippingQuote(shipping, confirmedFee);
+        BigDecimal shippingFee = shippingQuote.fee();
         try (Connection conn = Database.getConnection()) {
             conn.setAutoCommit(false);
             try {
@@ -228,6 +226,7 @@ public class OrderService {
                         shipping.recipientName(), shipping.recipientPhone(),
                         shipping.shippingAddress(), shipping.latitude(), shipping.longitude(), shipping.deliveryNote(), orderItems,
                         subtotal, shippingFee, CURRENCY);
+                saveDeliveryEta(conn, order, shippingQuote.deliveryEta(0));
                 CartDao.clearItems(conn, cartId);
                 CartDao.refreshCartTotals(conn, cartId);
                 NotificationService.notifyUser(conn,user.getId(),"ORDER_PLACED","Đơn hàng đã được tạo","Đơn "+order.getOrderCode()+" đã được tạo và đang chờ thanh toán.","/purchase-history","ORDER",order.getOrderId());
@@ -257,7 +256,8 @@ public class OrderService {
         }
         ShippingDetails shipping = resolveShipping(user, addressId, manualPhone,
                 manualProvince, manualWard, manualAddressLine, manualRecipient);
-        BigDecimal shippingFee = confirmShippingFee(shipping, confirmedFee);
+        var shippingQuote = confirmShippingQuote(shipping, confirmedFee);
+        BigDecimal shippingFee = shippingQuote.fee();
 
         try (Connection conn = Database.getConnection()) {
             conn.setAutoCommit(false);
@@ -290,6 +290,7 @@ public class OrderService {
                 Order order = OrderDao.createOrder(conn, user.getId(), shipping.addressId(),
                         shipping.recipientName(), shipping.recipientPhone(),
                         shipping.shippingAddress(), shipping.latitude(), shipping.longitude(), shipping.deliveryNote(), List.of(item), subtotal, shippingFee, CURRENCY);
+                saveDeliveryEta(conn, order, shippingQuote.deliveryEta(0));
                 NotificationService.notifyUser(conn,user.getId(),"ORDER_PLACED","Đơn hàng đã được tạo","Đơn "+order.getOrderCode()+" đã được tạo và đang chờ thanh toán.","/purchase-history","ORDER",order.getOrderId());
                 conn.commit();
                 return order;
@@ -309,20 +310,52 @@ public class OrderService {
         return quoteShippingFee(resolveShipping(user, addressId, phone, province, ward, addressLine, recipient));
     }
 
-    private BigDecimal confirmShippingFee(ShippingDetails shipping, String confirmedFee) {
+    public GhnShippingService.ShippingQuote quoteShipping(User user, Long addressId, String phone, String province,
+                                      String ward, String addressLine, String recipient) {
+        return quoteShipping(resolveShipping(user,addressId,phone,province,ward,addressLine,recipient));
+    }
+
+    public int customPrintProductionDays(User user, long requestId) {
+        var request = CustomPrintWorkflowDao.findByIdForUser(requestId,user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hồ sơ in 3D của bạn."));
+        if (request.orderId()!=null) throw new IllegalArgumentException("Hồ sơ đã được chuyển thành đơn.");
+        if ("DIRECT".equals(request.workflowType()) && "READY_TO_ORDER".equals(request.status()))
+            return Math.max(0,previewCustomPrint(request).productionDays());
+        if ("QUOTE".equals(request.workflowType()) && "QUOTED".equals(request.status())
+                && CustomPrintWorkflowDao.quoteIsStillValid(requestId))
+            return Math.max(0,request.productionDays()==null ? 3 : request.productionDays());
+        throw new IllegalArgumentException("Hồ sơ in 3D chưa sẵn sàng để đặt hàng.");
+    }
+
+    private GhnShippingService.ShippingQuote confirmShippingQuote(ShippingDetails shipping, String confirmedFee) {
         if (confirmedFee == null || !confirmedFee.matches("[0-9]{1,10}")) {
             throw new IllegalArgumentException("Vui lòng chờ tính phí GHN trước khi xác nhận đặt hàng.");
         }
-        BigDecimal currentFee = quoteShippingFee(shipping);
-        if (currentFee.compareTo(new BigDecimal(confirmedFee)) != 0) {
+        var current = quoteShipping(shipping);
+        if (current.fee().compareTo(new BigDecimal(confirmedFee)) != 0) {
             throw new IllegalArgumentException("Phí GHN đã thay đổi. Vui lòng kiểm tra tổng tiền mới và xác nhận lại.");
         }
-        return currentFee;
+        return current;
     }
 
     private BigDecimal quoteShippingFee(ShippingDetails shipping) {
-        return shippingService.quote(shipping.recipientName(), shipping.recipientPhone(), shipping.shippingAddress(),
+        return quoteShipping(shipping).fee();
+    }
+
+    private GhnShippingService.ShippingQuote quoteShipping(ShippingDetails shipping) {
+        return shippingService.preview(shipping.recipientName(), shipping.recipientPhone(), shipping.shippingAddress(),
                 shipping.province(), shipping.district(), shipping.ward());
+    }
+
+    private void saveDeliveryEta(Connection conn, Order order, java.time.LocalDateTime eta) throws SQLException {
+        if (eta == null) return;
+        try (var ps = conn.prepareStatement("UPDATE orders SET estimated_delivery_at=? WHERE order_id=? AND user_id=?")) {
+            ps.setTimestamp(1, java.sql.Timestamp.valueOf(eta));
+            ps.setLong(2, order.getOrderId());
+            ps.setLong(3, order.getUserId());
+            if (ps.executeUpdate()!=1) throw new SQLException("Không lưu được ngày giao dự kiến.");
+        }
+        order.setEstimatedDeliveryAt(eta);
     }
 
     private ShippingDetails resolveShipping(User user, Long addressId, String manualPhone,
