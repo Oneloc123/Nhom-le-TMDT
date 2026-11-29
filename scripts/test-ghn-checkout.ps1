@@ -6,6 +6,9 @@ param(
     [string]$Ward = 'Phường Linh Xuân'
 )
 $ErrorActionPreference = 'Stop'
+# Decode GHN response bytes as UTF-8 independently of the console code page.
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = [Console]::OutputEncoding
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 function EnvValue($name) { ([string][Environment]::GetEnvironmentVariable($name)).Trim() }
 $token = EnvValue 'GHN_CHECKOUT_TOKEN'
@@ -51,7 +54,8 @@ function SafeMessage([string]$message) {
     return $message
 }
 function Call-Ghn($step,$uri,$method='GET',$body=$null,$requestHeaders=$headers) {
-    Write-Host "\n[$step]" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "[$step]" -ForegroundColor Cyan
     $args = @{Uri=$uri;Method=$method;Headers=$requestHeaders;TimeoutSec=20;UseBasicParsing=$true;ErrorAction='Stop'}
     if ($null -ne $body) {
         $args.ContentType = 'application/json; charset=utf-8'
@@ -74,7 +78,14 @@ function Call-Ghn($step,$uri,$method='GET',$body=$null,$requestHeaders=$headers)
         } catch { Write-Host 'No readable GHN JSON error body.' }
         return $null
     }
-    $result = $response.Content | ConvertFrom-Json
+    if ($response.RawContentStream -and $response.RawContentStream.CanSeek) {
+        $response.RawContentStream.Position = 0
+        $reader = New-Object System.IO.StreamReader($response.RawContentStream, [Text.Encoding]::UTF8, $true, 1024, $true)
+        try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } else {
+        $json = $response.Content
+    }
+    $result = $json | ConvertFrom-Json
     Write-Host "HTTP: $($response.StatusCode); API code: $($result.code)"
     if ($result.code -ne 200) {
         Write-Host "code_message: $(SafeMessage ([string]$result.code_message))"
@@ -108,7 +119,8 @@ $p = MatchName $provinces $Province
 $wards = Call-Ghn '3 WARD CATALOG' "$gateway/shiip/public-api/v3/master-data/ward/all-by-province-id?province_id=$($p._id)&offset=0&limit=200"
 if ($null -eq $wards) { return }
 $w = MatchName $wards $Ward
-Write-Host "GHN canonical address: $($p.name) / $($w.name)"
+Write-Host "GHN canonical province: $(NameKey $p.name); ID: $($p._id)"
+Write-Host "GHN canonical ward: $(NameKey $w.name); ID: $($w._id)"
 $parcel = @{
     to_name='PrintKraft Demo'; to_phone=$phone; to_address="$address, $Ward, $Province";
     to_province_name=$p.name; to_ward_name=$w.name; is_new_to_address=$true;
@@ -122,8 +134,11 @@ if ((EnvValue 'GHN_CHECKOUT_USE_CAMPUS_ADDRESS') -eq 'true') {
     $parcel.from_ward_name='Phường Linh Xuân'
 }
 $preview = Call-Ghn '4 PREVIEW (no order created)' "$gateway/shiip/public-api/v2/shipping-order/preview" 'POST' $parcel
-if ($null -ne $preview) {
+if ($null -ne $preview -and $null -ne $preview.total_fee) {
     Write-Host "Total fee: $($preview.total_fee) VND"
     Write-Host "Expected delivery: $($preview.expected_delivery_time)"
+    Write-Host "RESULT: PREVIEW SUCCESS" -ForegroundColor Green
+} else {
+    Write-Host "RESULT: PREVIEW FAILED OR FEE MISSING" -ForegroundColor Red
 }
 Write-Host 'Done. Share only the failing step, HTTP status, code_message and redacted message. Never share credentials or personal data.'
