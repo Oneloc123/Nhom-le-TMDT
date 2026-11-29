@@ -19,10 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * Session-scoped chatbot API. Requests are URL-encoded form data; responses are JSON.
- * Uses the hybrid Gemini/FAQ service; conversation state remains session-scoped.
- */
 @WebServlet(name = "chatbotMessageServlet", value = "/api/chatbot/message")
 public class ChatbotMessageServlet extends HttpServlet {
     private static final String CONVERSATION_ID = "pk.chatbot.conversationId";
@@ -158,6 +154,7 @@ public class ChatbotMessageServlet extends HttpServlet {
 
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("source", "hybrid");
+        meta.put("engine", answer.engine());
         meta.put("generatedAt", Instant.now().toString());
 
         Map<String, Object> payload = new LinkedHashMap<>();

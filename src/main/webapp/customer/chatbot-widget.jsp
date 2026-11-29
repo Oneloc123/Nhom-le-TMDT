@@ -24,6 +24,8 @@
             <div class="pk-chat-quick" id="pkChatQuick">
                 <button type="button" data-chat-question="Tôi muốn theo dõi đơn hàng">Theo dõi đơn</button>
                 <button type="button" data-chat-question="Tìm sản phẩm PLA phù hợp">Tìm sản phẩm</button>
+                <button type="button" data-chat-question="Có xưởng nào quanh TP. Hồ Chí Minh không">Tìm xưởng</button>
+                <button type="button" data-chat-question="Sản phẩm giá rẻ nhất">Giá rẻ nhất</button>
                 <button type="button" data-chat-question="Tôi muốn hỏi báo giá">Báo giá</button>
                 <button type="button" data-chat-question="Tôi muốn kiểm tra chính sách đổi trả">FAQ / Chính sách</button>
                 <button type="button" data-chat-question="Tôi cần hỗ trợ thiết kế 3D">Thiết kế 3D</button>
