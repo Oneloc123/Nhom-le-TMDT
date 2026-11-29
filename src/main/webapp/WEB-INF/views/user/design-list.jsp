@@ -53,7 +53,7 @@
             <div class="uv2-design-spec-item"><span>Xưởng in</span><b><c:out value="${r.shopName}"/></b></div>
         </c:if>
         <c:if test="${not empty r.productionDays}">
-            <div class="uv2-design-spec-item"><span>Thời gian dự kiến</span><b><c:out value="${r.productionDays}"/> ngày</b></div>
+            <div class="uv2-design-spec-item"><span>Thời gian sản xuất dự kiến</span><b><c:out value="${r.productionDays}"/> ngày</b></div>
         </c:if>
         <c:if test="${not empty r.quoteValidUntil}">
             <div class="uv2-design-spec-item"><span>Hiệu lực báo giá</span><b><fmt:formatDate value="${r.quoteValidUntil}" pattern="dd/MM/yyyy HH:mm"/></b></div>
