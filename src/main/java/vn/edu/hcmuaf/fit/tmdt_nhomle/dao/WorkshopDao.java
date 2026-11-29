@@ -226,11 +226,35 @@ public final class WorkshopDao {
                 return result;
             }
             result.put("available", true);
-            result.put("summary", one(conn, "SELECT COALESCE(SUM(gross_product_amount),0) grossRevenue,"
-                    + "COALESCE(SUM(commission_amount),0) platformFee,COALESCE(SUM(seller_net_amount),0) netRevenue,"
-                    + "COALESCE(SUM(CASE WHEN allocation_status='AVAILABLE' THEN seller_net_amount ELSE 0 END),0) availableRevenue,"
-                    + "COALESCE(SUM(CASE WHEN allocation_status='SETTLED' THEN seller_net_amount ELSE 0 END),0) settledRevenue"
-                    + " FROM order_financial_allocations WHERE shop_id=?", shopId));
+            result.put("summary", one(conn, """
+                    SELECT COALESCE(SUM(a.gross_product_amount-COALESCE(r.refund_amount,0)),0) grossRevenue,
+                        COALESCE(SUM(a.commission_amount-COALESCE(r.commission_reversal,0)),0) platformFee,
+                        COALESCE(SUM(a.seller_net_amount-COALESCE(r.seller_recovery,0)),0) netRevenue,
+                        COALESCE(SUM(CASE WHEN a.allocation_status='AVAILABLE' AND (
+                            o.status<>'Đã hoàn thành'
+                            OR o.completed_at IS NULL
+                            OR EXISTS(SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                            OR EXISTS(SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                                AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                            ) THEN a.seller_net_amount ELSE 0 END),0) heldRevenue,
+                        COALESCE(SUM(CASE WHEN a.allocation_status='AVAILABLE' AND o.status='Đã hoàn thành'
+                            AND o.completed_at IS NOT NULL
+                            AND NOT EXISTS(SELECT 1 FROM delivery_disputes d WHERE d.order_id=o.order_id AND d.status IN ('OPEN','UNDER_REVIEW'))
+                            AND NOT EXISTS(SELECT 1 FROM return_refund_requests rr WHERE rr.order_id=o.order_id
+                                AND rr.status IN ('SUBMITTED','UNDER_REVIEW','AWAITING_RETURN_SHIPMENT','RETURN_SHIPPED','RETURN_RECEIVED','REFUND_PROCESSING','REFUND_FAILED'))
+                            THEN a.seller_net_amount ELSE 0 END),0) availableRevenue,
+                        COALESCE((SELECT SUM(st.seller_net_amount) FROM seller_monthly_settlements st
+                            WHERE st.shop_id=? AND st.status='READY'),0) pendingPayoutRevenue,
+                        COALESCE((SELECT SUM(st.seller_net_amount) FROM seller_monthly_settlements st
+                            WHERE st.shop_id=? AND st.status='PAID'),0) settledRevenue,
+                        COALESCE(SUM(COALESCE(r.open_recovery,0)),0) openRecovery
+                    FROM order_financial_allocations a JOIN orders o ON o.order_id=a.order_id
+                    LEFT JOIN (SELECT allocation_id,SUM(refund_amount) refund_amount,
+                        SUM(commission_reversal) commission_reversal,SUM(seller_recovery) seller_recovery,
+                        SUM(CASE WHEN adjustment_status='OPEN' THEN seller_recovery ELSE 0 END) open_recovery
+                        FROM financial_refund_adjustments GROUP BY allocation_id) r ON r.allocation_id=a.allocation_id
+                    WHERE a.shop_id=?
+                    """, shopId, shopId, shopId));
             result.put("months", rows(conn, "SELECT DATE_FORMAT(created_at,'%Y-%m') period,"
                     + "COALESCE(SUM(gross_product_amount),0) grossRevenue,COALESCE(SUM(seller_net_amount),0) netRevenue"
                     + " FROM order_financial_allocations WHERE shop_id=?"
