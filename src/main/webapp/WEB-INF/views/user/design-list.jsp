@@ -81,7 +81,7 @@
         <c:if test="${r.status eq 'COMPLETED'}">
             <div class="uv2-design-progress is-completed">Đã hoàn thành in lúc <c:out value="${r.getCompletedAtText()}"/><c:if test="${not empty r.productionNote}"> · <c:out value="${r.productionNote}"/></c:if><c:if test="${not empty r.orderCode}"> · Đơn hàng: <b><c:out value="${r.orderCode}"/></b></c:if></div>
         </c:if>
-        <c:if test="${not empty r.analysisMessage}">
+        <c:if test="${not empty r.analysisMessage and r.analysisMessage ne 'Đã phân tích mesh kín; giá hiển thị là ước tính, không phải kết quả slicer.'}">
             <div class="uv2-design-analysis"><c:out value="${r.analysisMessage}"/></div>
         </c:if>
     </div>

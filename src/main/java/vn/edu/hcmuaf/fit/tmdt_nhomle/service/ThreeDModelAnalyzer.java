@@ -222,7 +222,7 @@ public final class ThreeDModelAnalyzer {
                 ? ModelAnalysis.Status.NEEDS_CONFIRMATION : ModelAnalysis.Status.READY;
         String message = status == ModelAnalysis.Status.NEEDS_CONFIRMATION
                 ? "Kích thước sau khi đổi sang mm bất thường. Hãy xác nhận đơn vị và kích thước trước khi tiếp tục."
-                : "Đã phân tích mesh kín; giá hiển thị là ước tính, không phải kết quả slicer.";
+                : "";
         return new ModelAnalysis(status, "obj", unit, width, depth, height, volumeCm3,
                 areaCm2, mesh.triangles, message);
     }
