@@ -15,7 +15,7 @@ In the IntelliJ Tomcat Run/Debug Configuration environment variables set:
 Restart Tomcat. Existing checkout still needs staging GHN_TOKEN and GHN_SHOP_ID for fee previews. Do not commit credentials. Simulator does not need GHN_WEBHOOK_SECRET.
 
 1. Place a test order and advance Workshop production to ready for shipping.
-2. In Workshop's handoff form enter carrier exactly "GHN Simulator". Tracking field is ignored for this carrier; a unique PKSIM-UUID is generated at handoff.
+2. In Workshop’s handoff form, the carrier defaults to "GHN Simulator" and the tracking field is read-only with an automatic-generation placeholder whenever staging simulator mode is enabled. Click handoff; a unique PKSIM-UUID is generated on the server and displayed after refresh. When the simulator is disabled, the normal carrier form remains editable.
 3. Open a separate browser profile/window as an Admin tester, visit /admin/ghn-simulator (include WAR context path if applicable).
 4. Select the relevant simulated parcel. Click "Đã lấy hàng", "Đang vận chuyển", "Đang giao hàng", then "Giao thành công". Refresh the customer tracking view after each step.
 5. Customer must not be able to confirm receipt until the final delivery event. At delivered, status = DELIVERED, receipt_status = WAITING, carrier_delivery_verified_at and receipt_deadline_at populated; deadline is event time + 72h.
