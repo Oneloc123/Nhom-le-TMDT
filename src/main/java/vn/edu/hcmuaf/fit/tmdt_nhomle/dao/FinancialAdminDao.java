@@ -160,6 +160,10 @@ public final class FinancialAdminDao {
                 row.put("currency", rs.getString("currency"));
                 row.put("createdAt", rs.getTimestamp("created_at"));
                 row.put("shops", rs.getString("shop_names"));
+                long orderId = rs.getLong("order_id");
+                boolean simulated = vn.edu.hcmuaf.fit.tmdt_nhomle.service.DeliveryFinancePolicy.containsSimulatedShipment(conn, orderId);
+                row.put("simulated", simulated);
+                row.put("canReconcile", !simulated && vn.edu.hcmuaf.fit.tmdt_nhomle.service.DeliveryFinancePolicy.allDelivered(conn, orderId, false));
                 rows.add(row);
             }
         }
