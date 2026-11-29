@@ -134,6 +134,9 @@ public class OrderServlet extends HttpServlet {
         } catch (IllegalArgumentException error) {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             result = Map.of("message", error.getMessage());
+        } catch (vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService.ShippingUnavailable error) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            result = Map.of("message", error.getMessage());
         } catch (RuntimeException error) {
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             result = Map.of("message", "GHN chưa thể tính phí vận chuyển lúc này. Vui lòng thử lại.");
