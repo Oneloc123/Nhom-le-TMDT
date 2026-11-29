@@ -130,23 +130,48 @@ public final class GhnShippingService {
         try {
             var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
             if (response.statusCode()!=200) throw previewFailure("CREATE",response.statusCode(),response.body());
-            var root = JsonParser.parseString(response.body()).getAsJsonObject();
-            if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonObject())
-                throw previewFailure("CREATE",response.statusCode(),response.body());
-            var data = root.getAsJsonObject("data");
-            String code = jsonString(data,"order_code");
-            if (code.isBlank() || code.length()>120 || GhnSimulatorPolicy.isSimulatorCode(code))
-                throw new ShippingUnavailable("GHN chưa trả mã vận đơn. Thử lại cùng phương thức GHN tự động.");
-            java.time.LocalDateTime eta = null;
-            try { eta = java.time.OffsetDateTime.parse(jsonString(data,"expected_delivery_time"))
-                    .atZoneSameInstant(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime(); }
-            catch (java.time.DateTimeException ignored) {}
-            return new CreatedShipment(code,eta);
+            return readCreatedShipment(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ShippingUnavailable("Chưa xác định kết quả tạo vận đơn GHN. Thử lại cùng phương thức GHN tự động.");
         } catch (IOException | com.google.gson.JsonParseException | IllegalStateException e) {
             throw new ShippingUnavailable("Chưa xác định kết quả tạo vận đơn GHN. Thử lại cùng phương thức GHN tự động.");
+        }
+    }
+
+    public static String clientOrderCode(String orderCode,long shopId) {
+        if (orderCode==null || orderCode.isBlank() || shopId<=0)
+            throw new IllegalArgumentException("Thiếu mã đơn hoặc xưởng.");
+        return "PK-"+java.util.UUID.nameUUIDFromBytes((orderCode+"|"+shopId)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    public static int codAmount(BigDecimal amount) {
+        if (amount==null) throw new IllegalArgumentException("Thiếu số tiền thu hộ.");
+        int result;
+        try { result=amount.intValueExact(); }
+        catch (ArithmeticException e) { throw new IllegalArgumentException("Số tiền COD phải là số nguyên VND hợp lệ."); }
+        if (result<0 || result>50_000_000) throw new IllegalArgumentException("Số tiền COD vượt giới hạn GHN.");
+        return result;
+    }
+
+    static CreatedShipment readCreatedShipment(String body) {
+        try {
+            var root = JsonParser.parseString(body).getAsJsonObject();
+            if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonObject())
+                throw previewFailure("CREATE",200,body);
+            var data = root.getAsJsonObject("data");
+            String code = jsonString(data,"order_code");
+            if (!code.matches("[A-Za-z0-9-]{1,120}") || GhnSimulatorPolicy.isSimulatorCode(code)
+                    || code.toUpperCase(Locale.ROOT).startsWith("PKSHIP-"))
+                throw new ShippingUnavailable("GHN chưa trả mã vận đơn hợp lệ. Thử lại cùng phương thức GHN tự động.");
+            java.time.LocalDateTime eta = null;
+            try { eta = java.time.OffsetDateTime.parse(jsonString(data,"expected_delivery_time"))
+                    .atZoneSameInstant(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime(); }
+            catch (java.time.DateTimeException ignored) {}
+            return new CreatedShipment(code,eta);
+        } catch (com.google.gson.JsonParseException | IllegalStateException e) {
+            throw new ShippingUnavailable("GHN trả dữ liệu tạo vận đơn không hợp lệ. Thử lại cùng phương thức.");
         }
     }
 
@@ -223,6 +248,7 @@ public final class GhnShippingService {
         try {
             var root = JsonParser.parseString(body).getAsJsonObject();
             code = jsonString(root,"code_message").toUpperCase(Locale.ROOT);
+            if (code.isBlank()) code = jsonString(root,"code_message_value").toUpperCase(Locale.ROOT);
             message = jsonString(root,"message").toLowerCase(Locale.ROOT);
         } catch (RuntimeException ignored) {}
         String category;
@@ -242,7 +268,7 @@ public final class GhnShippingService {
         } else if (code.contains("WARD") || code.contains("DISTRICT") || code.contains("PROVINCE") || message.contains("ward") || message.contains("district") || message.contains("province") || message.contains("địa chỉ")) {
             category="ADDRESS"; error=new IllegalArgumentException(UNSUPPORTED);
         } else if (httpStatus==400 || httpStatus==422) {
-            category="VALIDATION"; error=new IllegalArgumentException("GHN từ chối dữ liệu tính phí (HTTP "+httpStatus+"). Kiểm tra thông tin shop, địa chỉ và số điện thoại.");
+            category="VALIDATION"; error=new IllegalArgumentException("GHN từ chối dữ liệu "+("CREATE".equals(operation) ? "tạo vận đơn" : "tính phí")+" (HTTP "+httpStatus+"). Kiểm tra thông tin shop, địa chỉ và số điện thoại.");
         } else {
             category="UNAVAILABLE"; error=new ShippingUnavailable(UNAVAILABLE);
         }
