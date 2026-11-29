@@ -1089,7 +1089,8 @@ function modalMarkup() {
     || carrierLabelNormalized.includes("GIAO HÀNG NHANH")
     || carrierLabelNormalized.includes("GIAO HANG NHANH");
   const carrierDeliveryVerified = Boolean(firstShipment?.carrierDeliveryVerifiedAt);
-  const shipmentAlreadyHandedOff = ["SHIPPED", "IN_TRANSIT", "ĐÃ GỬI", "ĐANG VẬN CHUYỂN"].includes(shipmentState);
+  const hasLinkedGhnCode = shipmentIsGhn && Boolean(firstShipment?.trackingNumber) && !/^(PKSHIP-|PKSIM-)/i.test(firstShipment.trackingNumber);
+  const shipmentAlreadyHandedOff = hasLinkedGhnCode || ["SHIPPED", "IN_TRANSIT", "ĐÃ GỬI", "ĐANG VẬN CHUYỂN"].includes(shipmentState);
   const shipmentReturned = ["RETURNED", "ĐÃ TRẢ", "ĐÃ HOÀN"].includes(shipmentState);
   const shipmentFailed = ["FAILED", "GIAO THẤT BẠI"].includes(shipmentState);
   const simulatedShipment = carrierLabelNormalized === "GHN SIMULATOR";
@@ -1139,7 +1140,7 @@ function modalMarkup() {
     shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">MANUAL DELIVERY DECLARATION</span><h3>Xưởng đã khai báo giao hàng</h3><p>${esc(receiptLabel || "Khách hàng cần kiểm tra kiện hàng và xác nhận nhận hàng.")}</p></div></div>
       <p class="notice warning">Đây là khai báo thủ công của xưởng, không phải xác minh từ hãng vận chuyển. Đơn chỉ hoàn tất sau khi khách xác nhận nhận hàng và không còn khiếu nại.</p></section>`;
   } else if (item.orderStatus === "Đang giao hàng" && !shipmentWasDelivered && shipmentIsGhn) {
-    shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">GHN TRACKING</span><h3>Đang chờ GHN cập nhật trạng thái</h3><p>Workshop đã bàn giao kiện hàng. Trạng thái giao hàng sẽ được đồng bộ tự động từ GHN.</p></div></div>
+    shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">GHN TRACKING</span><h3>Đang chờ GHN cập nhật trạng thái</h3><p>${shipmentState === "PREPARING" ? "Đã tạo vận đơn; đang chờ GHN lấy hàng." : "Trạng thái giao hàng sẽ được đồng bộ tự động từ GHN."}</p></div></div>
       <p class="notice">Không có thao tác xác nhận giao thành công thủ công cho vận đơn GHN.</p></section>`;
   } else if (item.orderStatus === "Đang giao hàng" && !shipmentWasDelivered) {
     shipmentForm = `<section class="order-update-panel"><div class="order-update-heading"><div><span class="detail-kicker">MANUAL SHIPPING</span><h3>Xưởng khai báo đã giao hàng</h3><p>Chỉ dùng thao tác này cho đơn vị vận chuyển không được PrintKraft đồng bộ tự động.</p></div></div>
