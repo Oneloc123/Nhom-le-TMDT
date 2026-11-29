@@ -176,6 +176,12 @@
                 <span>Phí vận chuyển GHN</span>
                 <strong id="checkoutShippingFee">—</strong>
             </div>
+            <c:if test="${checkoutMode == 'customPrint'}">
+                <div class="summary-line"><span>Thời gian sản xuất</span><strong id="checkoutProductionDays">—</strong></div>
+                <div class="summary-line"><span>GHN dự kiến nếu gửi ngay</span><strong id="checkoutCarrierEta">—</strong></div>
+            </c:if>
+            <div class="summary-line"><span>Dự kiến giao hàng</span><strong id="checkoutDeliveryEta" aria-live="polite">—</strong></div>
+            <p class="muted">Ngày giao chỉ là ước tính. Đơn in theo yêu cầu cộng thêm thời gian sản xuất; ngày thực tế phụ thuộc lúc bàn giao.</p>
             <div class="summary-line checkout-grand-total" style="margin-top:16px;">
                 <strong>Tổng thanh toán</strong>
                 <strong class="cart-total" id="checkoutTotal">—</strong>
@@ -186,6 +192,6 @@
 </main>
 <%@ include file="footer.jsp" %>
 <script defer src="${pageContext.request.contextPath}/js/address-picker.js?v=20261125-address"></script>
-<script defer src="${pageContext.request.contextPath}/js/order.js?v=20261125-ghn"></script>
+<script defer src="${pageContext.request.contextPath}/js/order.js?v=20261129-ghn-eta-r1"></script>
 </body>
 </html>
