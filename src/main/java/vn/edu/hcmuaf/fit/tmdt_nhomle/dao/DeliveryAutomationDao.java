@@ -5,6 +5,7 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.db.Database;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.OrderStatus;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnTrackingPolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.NotificationService;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.ShipmentPolicy;
 import com.google.gson.JsonElement;
@@ -44,6 +45,22 @@ public final class DeliveryAutomationDao {
     public static WebhookResult processGhnEvent(String rawOrderCode, String rawType, String rawStatus,
                                                  String rawTime, String rawReason, String rawPodUrl,
                                                  String rawPayload) {
+        if (GhnSimulatorPolicy.isSimulatorCode(rawOrderCode)) {
+            throw new IllegalArgumentException("Vận đơn mô phỏng không nhận webhook/polling GHN thật.");
+        }
+        return processGhnEventInternal(rawOrderCode, rawType, rawStatus, rawTime, rawReason, rawPodUrl, rawPayload, false);
+    }
+
+    public static WebhookResult processSimulatedGhnEvent(String orderCode, String status, String time, String payload) {
+        if (!GhnSimulatorPolicy.enabled() || !GhnSimulatorPolicy.isSimulatorCode(orderCode)) {
+            throw new IllegalArgumentException("Simulator chỉ nhận mã thử nghiệm khi đã bật staging.");
+        }
+        return processGhnEventInternal(orderCode, "switch_status", status, time, "Sự kiện mô phỏng", null, payload, true);
+    }
+
+    private static WebhookResult processGhnEventInternal(String rawOrderCode, String rawType, String rawStatus,
+                                                 String rawTime, String rawReason, String rawPodUrl,
+                                                 String rawPayload, boolean simulated) {
         String orderCode = required(rawOrderCode, 120, "Mã vận đơn GHN");
         String type = required(rawType, 40, "Loại sự kiện GHN").toLowerCase(Locale.ROOT);
         String status = rawStatus == null ? "" : rawStatus.trim().toLowerCase(Locale.ROOT);
@@ -102,7 +119,7 @@ public final class DeliveryAutomationDao {
             }
 
             applyGhnStatus(conn, eventId, shipmentId, orderCode, type, status,
-                    eventTime, reason, podUrl, "WEBHOOK");
+                    eventTime, reason, podUrl, simulated ? "SIMULATOR" : "WEBHOOK");
             return eventOutcome(conn, eventId);
         });
     }
@@ -278,7 +295,7 @@ public final class DeliveryAutomationDao {
     private static List<PollTarget> listPollTargets() {
         List<PollTarget> result = new ArrayList<>();
         String sql = "SELECT shipment_id,tracking_number FROM shipments"
-                + " WHERE carrier_provider='GHN' AND tracking_number IS NOT NULL AND tracking_number<>''"
+                + " WHERE carrier_provider='GHN' AND tracking_number IS NOT NULL AND tracking_number<>'' AND UPPER(tracking_number) NOT LIKE 'PKSIM-%'"
                 + " AND ("
                 + " UPPER(TRIM(COALESCE(status,''))) NOT IN ('DELIVERED','COMPLETED','ĐÃ GIAO','RETURNED','ĐÃ TRẢ','ĐÃ HOÀN')"
                 + " OR (UPPER(TRIM(COALESCE(status,''))) IN ('DELIVERED','COMPLETED','ĐÃ GIAO')"
@@ -351,6 +368,10 @@ public final class DeliveryAutomationDao {
             markEvent(conn, eventId, shipmentId, "IGNORED", "Bỏ qua sự kiện GHN cũ hơn hoặc trùng thời điểm đã đồng bộ.");
             return;
         }
+        if ("SIMULATOR".equals(source) && !GhnSimulatorPolicy.nextStatuses(currentCarrierStatus, currentStatus).contains(rawStatus)) {
+            markEvent(conn, eventId, shipmentId, "IGNORED", "Trạng thái mô phỏng không đúng thứ tự.");
+            return;
+        }
         String nextStatus = GhnTrackingPolicy.mapStatus(rawStatus);
         if (GhnTrackingPolicy.isFinalRawStatus(currentCarrierStatus)
                 && !currentCarrierStatus.equalsIgnoreCase(rawStatus)) {
@@ -397,9 +418,10 @@ public final class DeliveryAutomationDao {
             if (ps.executeUpdate() != 1) throw new IllegalArgumentException("Không cập nhật được trạng thái GHN.");
         }
         updateOrderShippingStatus(conn, orderId);
+        String carrierLabel = "SIMULATOR".equals(source) ? "GHN Simulator" : "GHN";
         String title = delivered
-                ? "GHN xác nhận giao thành công — chờ khách xác nhận"
-                : "GHN cập nhật vận đơn: " + rawStatus;
+                ? carrierLabel + " xác nhận giao thành công — chờ khách xác nhận"
+                : carrierLabel + " cập nhật vận đơn: " + rawStatus;
         String description = "Nguồn: GHN " + source + " · Trạng thái: " + rawStatus
                 + (reason == null || reason.isBlank() ? "" : " · Lý do: " + reason)
                 + (delivered ? " · Hạn xác nhận nhận hàng: " + deadline : "");
@@ -408,7 +430,7 @@ public final class DeliveryAutomationDao {
             NotificationService.notifyUser(conn, order.customerId(), "SHIPMENT_UPDATED",
                     delivered ? "Hãng vận chuyển báo đã giao hàng" : "Hãng vận chuyển cập nhật đơn hàng",
                     delivered
-                            ? "GHN đã xác nhận giao kiện hàng của đơn " + order.orderCode()
+                            ? carrierLabel + " đã xác nhận giao kiện hàng của đơn " + order.orderCode()
                                     + ". Vui lòng kiểm tra hàng và xác nhận trong 72 giờ; nếu có vấn đề hãy gửi khiếu nại."
                             : "Vận đơn " + orderCode + " của đơn " + order.orderCode()
                                     + " vừa cập nhật: " + rawStatus
