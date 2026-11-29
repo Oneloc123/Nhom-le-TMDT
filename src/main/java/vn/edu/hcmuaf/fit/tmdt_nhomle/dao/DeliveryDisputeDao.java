@@ -298,16 +298,20 @@ public final class DeliveryDisputeDao {
         }
         String shipmentStatus;
         String receiptStatus;
+        boolean ghnUnverified;
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT status,receipt_status FROM shipments WHERE shipment_id=? AND order_id=? FOR UPDATE")) {
+                "SELECT status,receipt_status,carrier_provider,carrier,carrier_delivery_verified_at FROM shipments WHERE shipment_id=? AND order_id=? FOR UPDATE")) {
             ps.setLong(1, shipmentId);
             ps.setLong(2, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy vận đơn.");
                 shipmentStatus = rs.getString("status");
                 receiptStatus = rs.getString("receipt_status");
+                ghnUnverified = vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnTrackingPolicy.isGhnProvider(rs.getString("carrier_provider"), rs.getString("carrier"))
+                        && rs.getTimestamp("carrier_delivery_verified_at") == null;
             }
         }
+        if (ghnUnverified) throw new IllegalArgumentException("GHN chưa xác minh giao hàng thành công.");
         return new ShipmentContext(orderId, orderCode, orderStatus, shipmentStatus, receiptStatus);
     }
 
