@@ -42,4 +42,33 @@ class GhnShippingServiceTest {
         assertEquals(BigDecimal.valueOf(30000),quote.fee());
         org.junit.jupiter.api.Assertions.assertNull(quote.deliveryEta(3));
     }
+    @Test
+    void usesCanonicalNamesFromGhnCatalogRatherThanAddressPickerNames() {
+        var rows = com.google.gson.JsonParser.parseString("""
+                [{"_id":1000001,"name":"Hồ Chí Minh","status":1,"extension_names":["thành phố hồ chí minh","hcm"]},
+                 {"_id":1000002,"name":"Hà Nội","status":1},
+                 {"_id":1000003,"name":"Bình Dương","status":2}]
+                """).getAsJsonArray();
+        assertEquals("Hồ Chí Minh",GhnShippingService.findName(rows,"Thành phố Hồ Chí Minh").get("name").getAsString());
+        assertEquals("Hồ Chí Minh",GhnShippingService.findName(rows,"HCM").get("name").getAsString());
+        org.junit.jupiter.api.Assertions.assertNull(GhnShippingService.findName(rows,"Bình Dương"));
+        var wards = com.google.gson.JsonParser.parseString("""
+                [{"_id":1,"name":"Phường Linh Xuân","status":1,"extension_names":["linh xuân"]}]
+                """).getAsJsonArray();
+        assertEquals("Phường Linh Xuân",GhnShippingService.findName(wards,"P. Linh Xuân").get("name").getAsString());
+    }
+
+    @Test
+    void distinguishesShopMismatchFromAddressAndNeverReturnsRawMessage() {
+        var wrongShop = GhnShippingService.previewFailure(400, """
+                {"code":400,"code_message":"CLIENT_NOT_OWNER_OF_SHOP","message":"private-debug-value"}
+                """);
+        org.junit.jupiter.api.Assertions.assertInstanceOf(GhnShippingService.ShippingUnavailable.class, wrongShop);
+        org.junit.jupiter.api.Assertions.assertTrue(wrongShop.getMessage().contains("Shop ID"));
+        org.junit.jupiter.api.Assertions.assertFalse(wrongShop.getMessage().contains("private-debug-value"));
+        var noRoute = GhnShippingService.previewFailure(400, """
+                {"code":400,"message":"calculate fee error: route not found service"}
+                """);
+        org.junit.jupiter.api.Assertions.assertTrue(noRoute.getMessage().contains("tuyến"));
+    }
 }
