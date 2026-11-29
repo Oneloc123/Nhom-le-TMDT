@@ -1114,6 +1114,7 @@ function modalMarkup() {
       <form class="progress-form" data-form="workshop-shipment" data-id="${esc(item.id)}">
         <label>Đơn vị vận chuyển<input name="carrier" value="${esc(firstShipment?.carrier || "PrintKraft Express")}" maxlength="100"></label>
         <label>Mã vận đơn<input name="trackingNumber" value="${esc(firstShipment?.trackingNumber || ("PKSHIP-" + item.code))}" maxlength="120"></label>
+        <p class="notice">GHN thật: nhập OrderCode do GHN cấp. Kiểm thử staging: nhập đơn vị vận chuyển GHN Simulator; hệ thống tự tạo mã PKSIM, bỏ qua mã nhập tay.</p>
         <label>Ghi chú giao hàng<input name="note" maxlength="500" placeholder="Ví dụ: Đã bàn giao cho đơn vị vận chuyển"></label>
         <div class="form-actions progress-submit"><button class="primary small-button" type="submit" value="SHIP">Bắt đầu giao hàng</button></div>
       </form></section>`;
