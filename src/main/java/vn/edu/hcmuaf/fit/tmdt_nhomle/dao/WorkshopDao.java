@@ -1042,12 +1042,8 @@ public final class WorkshopDao {
         } else {
             throw new IllegalArgumentException("Trạng thái thanh toán chưa đủ điều kiện tạo vận đơn GHN.");
         }
-        int codAmount;
-        try { codAmount=cod.intValueExact(); }
-        catch (ArithmeticException e) { throw new IllegalArgumentException("Số tiền COD phải là số nguyên VND hợp lệ."); }
-        if (codAmount<0 || codAmount>50_000_000) throw new IllegalArgumentException("Số tiền COD vượt giới hạn GHN.");
-        String clientCode="PK-"+UUID.nameUUIDFromBytes((orderCode+"|"+shopId)
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        int codAmount=GhnShippingService.codAmount(cod);
+        String clientCode=GhnShippingService.clientOrderCode(orderCode,shopId);
         return GhnShippingService.createShipment(clientCode,name,phone,address,province,district,ward,codAmount);
     }
 
