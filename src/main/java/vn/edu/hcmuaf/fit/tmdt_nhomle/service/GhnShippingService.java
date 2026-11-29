@@ -77,11 +77,11 @@ public final class GhnShippingService {
                 .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(parcel))).build();
         try {
             var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) throw previewFailure(response.statusCode(), response.body());
+            if (response.statusCode() != 200) throw previewFailure("PREVIEW", response.statusCode(), response.body());
             try {
                 return readQuote(response.body());
             } catch (ShippingUnavailable ex) {
-                throw previewFailure(200, response.body());
+                throw previewFailure("PREVIEW", 200, response.body());
             }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
@@ -106,15 +106,16 @@ public final class GhnShippingService {
     }
 
     private static JsonArray masterData(GhnConfig.Credentials config, String path) {
+        String operation = path.contains("/province/") ? "PROVINCE_CATALOG" : "WARD_CATALOG";
         var req = HttpRequest.newBuilder(URI.create(config.host()+path))
                 .timeout(Duration.ofSeconds(5)).header("Token",config.token())
                 .header("ShopId",config.shopId()).GET().build();
         try {
             var response = CLIENT.send(req,HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode()!=200) throw previewFailure(response.statusCode(),response.body());
+            if (response.statusCode()!=200) throw previewFailure(operation,response.statusCode(),response.body());
             var root = JsonParser.parseString(response.body()).getAsJsonObject();
             if (!"200".equals(jsonString(root,"code")) || !root.has("data") || !root.get("data").isJsonArray())
-                throw previewFailure(response.statusCode(),response.body());
+                throw previewFailure(operation,response.statusCode(),response.body());
             return root.getAsJsonArray("data");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -155,6 +156,10 @@ public final class GhnShippingService {
 
     // Never expose raw carrier messages, request bodies, credentials or customer details in logs/UI.
     static RuntimeException previewFailure(int httpStatus, String body) {
+        return previewFailure("PREVIEW",httpStatus,body);
+    }
+
+    private static RuntimeException previewFailure(String operation, int httpStatus, String body) {
         String code = "", message = "";
         try {
             var root = JsonParser.parseString(body).getAsJsonObject();
@@ -178,7 +183,8 @@ public final class GhnShippingService {
         } else {
             category="UNAVAILABLE"; error=new ShippingUnavailable(UNAVAILABLE);
         }
-        LOG.log(System.Logger.Level.WARNING,"GHN checkout rejected: HTTP {0}, category {1}",httpStatus,category);
+        String safeCode = code.matches("[A-Z_]{1,64}") ? code : "UNKNOWN";
+        LOG.log(System.Logger.Level.WARNING,"GHN checkout rejected: step {0}, HTTP {1}, category {2}, code {3}",operation,httpStatus,category,safeCode);
         return error;
     }
 
