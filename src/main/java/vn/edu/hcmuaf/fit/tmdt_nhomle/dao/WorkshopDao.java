@@ -7,6 +7,7 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.model.QuoteRequest;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.User;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.WorkshopWorkflow;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnTrackingPolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -991,11 +992,21 @@ public final class WorkshopDao {
                     }
                     String effectiveCarrier = carrier.isEmpty() ? "PrintKraft Express" : carrier;
                     String carrierProvider = GhnTrackingPolicy.providerForCarrierLabel(effectiveCarrier);
-                    if ("GHN".equals(carrierProvider) && tracking.isEmpty()) {
+                    boolean simulated = GhnSimulatorPolicy.isSimulatorCarrier(effectiveCarrier);
+                    if (simulated && !GhnSimulatorPolicy.enabled()) {
+                        throw new IllegalArgumentException("GHN Simulator chỉ được dùng ở staging khi bật chế độ kiểm thử.");
+                    }
+                    if (!simulated && GhnSimulatorPolicy.isSimulatorCode(tracking)) {
+                        throw new IllegalArgumentException("Mã PKSIM chỉ dành cho GHN Simulator.");
+                    }
+                    if (!simulated && "GHN".equals(carrierProvider)
+                            && (tracking.isEmpty() || tracking.toUpperCase(java.util.Locale.ROOT).startsWith("PKSHIP-")
+                            || tracking.equalsIgnoreCase(orderCode))) {
                         throw new IllegalArgumentException(
                                 "Vận đơn GHN phải có OrderCode thực do GHN cấp. Không dùng mã đơn PrintKraft làm mã vận đơn GHN.");
                     }
-                    String effectiveTracking = tracking.isEmpty() ? "PKSHIP-" + orderCode : tracking;
+                    String effectiveTracking = simulated ? GhnSimulatorPolicy.newCode()
+                            : tracking.isEmpty() ? "PKSHIP-" + orderCode : tracking;
 
                     long shipmentId = -1L;
                     String existingCarrier = "";
