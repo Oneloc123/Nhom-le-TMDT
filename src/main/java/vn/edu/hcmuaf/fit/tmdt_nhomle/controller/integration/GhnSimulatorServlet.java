@@ -69,12 +69,14 @@ public final class GhnSimulatorServlet extends HttpServlet {
                 }
             }
             try (var ps = conn.prepareStatement(
-                    "SELECT provider_order_code, external_status, processing_status, error_message, received_at "
-                    + "FROM carrier_webhook_events WHERE provider='GHN' AND UPPER(provider_order_code) LIKE 'PKSIM-%' "
-                    + "ORDER BY event_id DESC LIMIT 30"); var rs = ps.executeQuery()) {
+                    "SELECT e.provider_order_code, e.external_status, e.processing_status, e.error_message, e.received_at, o.order_code "
+                    + "FROM carrier_webhook_events e LEFT JOIN shipments sh ON sh.shipment_id=e.shipment_id "
+                    + "LEFT JOIN orders o ON o.order_id=sh.order_id "
+                    + "WHERE e.provider='GHN' AND UPPER(e.provider_order_code) LIKE 'PKSIM-%' "
+                    + "ORDER BY e.event_id DESC LIMIT 30"); var rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Map<String, Object> row = new LinkedHashMap<>();
-                    for (String field : List.of("provider_order_code", "external_status", "processing_status", "error_message", "received_at")) {
+                    for (String field : List.of("order_code", "provider_order_code", "external_status", "processing_status", "error_message", "received_at")) {
                         row.put(field, rs.getString(field));
                     }
                     events.add(row);
