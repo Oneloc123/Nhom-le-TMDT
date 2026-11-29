@@ -990,7 +990,9 @@ public final class WorkshopDao {
                             && !OrderStatus.SHIPPED.equals(currentStatus)) {
                         throw new IllegalArgumentException("Chỉ đơn hàng đang xử lý hoặc đang giao hàng mới có thể bàn giao kiện tiếp theo.");
                     }
-                    String effectiveCarrier = carrier.isEmpty() ? "PrintKraft Express" : carrier;
+                    String effectiveCarrier = carrier.isEmpty()
+                            ? (GhnSimulatorPolicy.enabled() ? GhnSimulatorPolicy.CARRIER : "PrintKraft Express")
+                            : carrier;
                     String carrierProvider = GhnTrackingPolicy.providerForCarrierLabel(effectiveCarrier);
                     boolean simulated = GhnSimulatorPolicy.isSimulatorCarrier(effectiveCarrier);
                     if (simulated && !GhnSimulatorPolicy.enabled()) {
