@@ -120,12 +120,22 @@ public class OrderServlet extends HttpServlet {
         response.setHeader("Cache-Control", "no-store");
         Map<String, ?> result;
         try {
-            BigDecimal fee = orderService.quoteShippingFee(user, addressId, phone,
+            int productionDays = isCustomPrint(request)
+                    ? orderService.customPrintProductionDays(user, requiredLong(request.getParameter("requestId"), "Hồ sơ in 3D không hợp lệ."))
+                    : 0;
+            var quote = orderService.quoteShipping(user, addressId, phone,
                     request.getParameter("province"), request.getParameter("ward"),
                     request.getParameter("addressLine"), request.getParameter("recipientName"));
-            result = Map.of("fee", fee);
+            var eta = quote.deliveryEta(productionDays);
+            var format = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            result = Map.of("fee", quote.fee(), "productionDays", productionDays,
+                    "carrierEta", quote.carrierEta() == null ? "" : quote.carrierEta().format(format),
+                    "deliveryEta", eta == null ? "" : eta.format(format));
         } catch (IllegalArgumentException error) {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            result = Map.of("message", error.getMessage());
+        } catch (vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService.ShippingUnavailable error) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             result = Map.of("message", error.getMessage());
         } catch (RuntimeException error) {
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);

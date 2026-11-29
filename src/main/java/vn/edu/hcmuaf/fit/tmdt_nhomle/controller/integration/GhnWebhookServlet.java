@@ -42,10 +42,10 @@ public final class GhnWebhookServlet extends HttpServlet {
             return;
         }
 
-        String expectedShopId = setting("GHN_SHOP_ID");
-        if (expectedShopId.isBlank()) {
+        String expectedShopId = vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnConfig.tracking().shopId();
+        if (!expectedShopId.matches("[1-9][0-9]*")) {
             send(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
-                    Map.of("received", false, "message", "Thiếu cấu hình GHN_SHOP_ID."));
+                    Map.of("received", false, "message", "Thiếu cấu hình ShopId của GHN tracking."));
             return;
         }
 

@@ -36,6 +36,9 @@
     const status = document.getElementById('shippingQuoteStatus');
     const feeLabel = document.getElementById('checkoutShippingFee');
     const totalLabel = document.getElementById('checkoutTotal');
+    const etaLabel = document.getElementById('checkoutDeliveryEta');
+    const transitLabel = document.getElementById('checkoutCarrierEta');
+    const productionLabel = document.getElementById('checkoutProductionDays');
     const retry = document.getElementById('retryShippingQuote');
     const subtotal = Number(form.dataset.subtotal);
     const currency = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
@@ -60,7 +63,10 @@
             confirmedFee.value = String(data.fee);
             feeLabel.textContent = currency.format(data.fee) + ' đ';
             totalLabel.textContent = currency.format(subtotal + data.fee) + ' đ';
-            status.textContent = 'Đã cập nhật phí vận chuyển GHN.';
+            etaLabel.textContent = data.deliveryEta || 'Chưa xác định';
+            if (transitLabel) transitLabel.textContent = data.carrierEta || 'Chưa xác định';
+            if (productionLabel) productionLabel.textContent = Number.isInteger(data.productionDays) ? data.productionDays + ' ngày' : 'Chưa xác định';
+            status.textContent = data.deliveryEta ? 'Đã cập nhật phí và ngày giao dự kiến GHN.' : 'Đã cập nhật phí GHN; hãng chưa cung cấp ngày giao dự kiến.';
             submit.disabled = false;
         } catch (error) {
             if (request.signal.aborted) return;
@@ -78,8 +84,15 @@
         retry.hidden = true;
         feeLabel.textContent = '—';
         totalLabel.textContent = '—';
+        etaLabel.textContent = '—';
+        if (transitLabel) transitLabel.textContent = '—';
+        if (productionLabel) productionLabel.textContent = '—';
         const fields = new FormData(form);
         const body = new URLSearchParams({ csrfToken: fields.get('csrfToken') });
+        if (fields.get('mode') === 'customPrint') {
+            body.set('mode', 'customPrint');
+            body.set('requestId', fields.get('requestId'));
+        }
         const addressId = fields.get('addressId');
         if (addressId) {
             body.set('addressId', addressId);

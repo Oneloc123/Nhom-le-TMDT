@@ -34,7 +34,7 @@
                 <div><span>Thanh toán</span><strong id="trackingPayment"><c:out value="${order.paymentStatus}"/></strong></div>
                 <div><span>Vận chuyển</span><strong id="trackingShipping"><c:out value="${order.shippingStatus}"/></strong></div>
                 <div>
-                    <span>Ngày dự kiến hoàn thành</span>
+                    <span>Ngày giao hàng dự kiến</span>
                     <strong id="trackingEstimatedDelivery">
                         <c:choose>
                             <c:when test="${not empty estimatedDeliveryDisplay}"><c:out value="${estimatedDeliveryDisplay}"/></c:when>

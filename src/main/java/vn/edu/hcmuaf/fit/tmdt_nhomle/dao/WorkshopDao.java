@@ -8,6 +8,8 @@ import vn.edu.hcmuaf.fit.tmdt_nhomle.model.User;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.model.WorkshopWorkflow;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnTrackingPolicy;
 import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnSimulatorPolicy;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.GhnShippingService;
+import vn.edu.hcmuaf.fit.tmdt_nhomle.service.FinancialAllocationService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -974,6 +976,77 @@ public final class WorkshopDao {
         }
     }
 
+    /**
+     * Auto-create is intentionally limited to one-workshop orders in staging: the single
+     * configured GHN warehouse and order-level COD cannot safely represent split parcels.
+     * The order row is already locked by the caller. GHN's stable client code makes retries
+     * idempotent even when the external request succeeded but the local transaction rolled back.
+     */
+    private static GhnShippingService.CreatedShipment createGhnForOrder(Connection conn, long orderId,
+            long shopId, String orderCode) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COUNT(DISTINCT shop_id), SUM(CASE WHEN shop_id IS NULL THEN 1 ELSE 0 END)"
+                + " FROM order_items WHERE order_id=?")) {
+            ps.setLong(1,orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next() || rs.getInt(1)!=1 || rs.getInt(2)!=0)
+                    throw new IllegalArgumentException("GHN tự động hiện chỉ hỗ trợ đơn một xưởng; chưa phân bổ COD/phí cho nhiều kiện.");
+            }
+        }
+        String name,phone,address,province,district,ward,payment;
+        BigDecimal total;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT o.recipient_name_snapshot,o.recipient_phone_snapshot,o.shipping_address_snapshot,"
+                + "o.payment_status,o.total_amount,o.address_id,a.address_line,a.province,a.district,a.ward"
+                + " FROM orders o LEFT JOIN addresses a ON a.address_id=o.address_id AND a.user_id=o.user_id"
+                + " WHERE o.order_id=?")) {
+            ps.setLong(1,orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw new IllegalArgumentException("Không tìm thấy đơn hàng.");
+                name=rs.getString("recipient_name_snapshot"); phone=rs.getString("recipient_phone_snapshot");
+                address=rs.getString("shipping_address_snapshot"); payment=rs.getString("payment_status");
+                total=rs.getBigDecimal("total_amount");
+                province=rs.getString("province"); district=rs.getString("district"); ward=rs.getString("ward");
+                if (rs.getObject("address_id") == null) {
+                    // Manual checkout stores exactly street, ward, province in the immutable snapshot.
+                    String[] parts = address == null ? new String[0] : address.split(",\\s*");
+                    if (parts.length < 3) throw new IllegalArgumentException("Đơn thiếu tỉnh/phường trong địa chỉ đã lưu.");
+                    province=parts[parts.length-1].trim(); ward=parts[parts.length-2].trim(); district=null;
+                } else {
+                    String saved = java.util.stream.Stream.of(rs.getString("address_line"),ward,district,province)
+                            .filter(v -> v!=null && !v.isBlank()).map(String::trim)
+                            .collect(java.util.stream.Collectors.joining(", "));
+                    if (!saved.equals(address))
+                        throw new IllegalArgumentException("Địa chỉ sổ địa chỉ đã thay đổi so với đơn. Liên hệ Admin, không tự đổi địa chỉ giao.");
+                }
+            }
+        }
+        BigDecimal cod;
+        if (OrderStatus.PAYMENT_PAID.equals(payment)) {
+            cod=BigDecimal.ZERO;
+        } else if (OrderStatus.PAYMENT_COD.equals(payment)) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT amount FROM payments WHERE order_id=? AND provider='COD' AND payment_method='COD' AND status='PENDING' FOR UPDATE")) {
+                ps.setLong(1,orderId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw new IllegalArgumentException("Thiếu khoản COD đang chờ thu.");
+                    cod=rs.getBigDecimal(1);
+                    if (rs.next() || cod==null || total==null || cod.compareTo(total)!=0)
+                        throw new IllegalArgumentException("Khoản COD không khớp tổng đơn. Liên hệ Admin.");
+                }
+            }
+        } else if ("Đã đặt cọc 30% (ZaloPay)".equals(payment)) {
+            var balance=FinancialAllocationService.findPrintBalance(conn,orderId,total);
+            if (balance==null) throw new IllegalArgumentException("Không xác minh được khoản đặt cọc của đơn in.");
+            cod=balance.remaining();
+        } else {
+            throw new IllegalArgumentException("Trạng thái thanh toán chưa đủ điều kiện tạo vận đơn GHN.");
+        }
+        int codAmount=GhnShippingService.codAmount(cod);
+        String clientCode=GhnShippingService.clientOrderCode(orderCode,shopId);
+        return GhnShippingService.createShipment(clientCode,name,phone,address,province,district,ward,codAmount);
+    }
+
     public static void updateOrderShipment(long ownerUserId, long shopId, long itemId,
                                            String action, String carrierText,
                                            String trackingText, String noteText) {
@@ -1032,7 +1105,8 @@ public final class WorkshopDao {
                                 throw new IllegalArgumentException("Tất cả sản phẩm của xưởng trong đơn phải sẵn sàng giao trước khi bàn giao.");
                         }
                     }
-                    String effectiveCarrier = carrier.isEmpty()
+                    boolean autoGhn = "GHN_AUTO".equalsIgnoreCase(carrier);
+                    String effectiveCarrier = autoGhn ? "GHN" : carrier.isEmpty()
                             ? (GhnSimulatorPolicy.enabled() ? GhnSimulatorPolicy.CARRIER : "PrintKraft Express")
                             : carrier;
                     String carrierProvider = GhnTrackingPolicy.providerForCarrierLabel(effectiveCarrier);
@@ -1043,7 +1117,7 @@ public final class WorkshopDao {
                     if (!simulated && GhnSimulatorPolicy.isSimulatorCode(tracking)) {
                         throw new IllegalArgumentException("Mã PKSIM chỉ dành cho GHN Simulator.");
                     }
-                    if (!simulated && "GHN".equals(carrierProvider)
+                    if (!autoGhn && !simulated && "GHN".equals(carrierProvider)
                             && (tracking.isEmpty() || tracking.toUpperCase(java.util.Locale.ROOT).startsWith("PKSHIP-")
                             || tracking.equalsIgnoreCase(orderCode))) {
                         throw new IllegalArgumentException(
@@ -1056,8 +1130,9 @@ public final class WorkshopDao {
                     String existingCarrier = "";
                     String existingCarrierProvider = "";
                     String existingShipmentStatus = "";
+                    String existingTracking = "";
                     try (PreparedStatement ps = conn.prepareStatement(
-                            "SELECT shipment_id,carrier,carrier_provider,status FROM shipments"
+                            "SELECT shipment_id,carrier,carrier_provider,status,tracking_number FROM shipments"
                                     + " WHERE order_id = ? AND shop_id = ?"
                                     + " ORDER BY shipment_id LIMIT 1 FOR UPDATE")) {
                         ps.setLong(1, orderId);
@@ -1068,13 +1143,19 @@ public final class WorkshopDao {
                                 existingCarrier = rs.getString("carrier");
                                 existingCarrierProvider = rs.getString("carrier_provider");
                                 existingShipmentStatus = rs.getString("status");
+                                existingTracking = rs.getString("tracking_number");
                             }
                         }
                     }
                     String normalizedExistingShipmentStatus = existingShipmentStatus == null
                             ? "" : existingShipmentStatus.trim().toUpperCase(Locale.ROOT);
-                    if (shipmentId > 0 && Set.of("SHIPPED", "IN_TRANSIT", "DELIVERED", "RETURNED")
-                            .contains(normalizedExistingShipmentStatus)) {
+                    boolean linkedRealGhn = "GHN".equalsIgnoreCase(existingCarrierProvider)
+                            && !GhnSimulatorPolicy.isSimulatorCarrier(existingCarrier)
+                            && existingTracking != null && !existingTracking.isBlank()
+                            && !existingTracking.toUpperCase(Locale.ROOT).startsWith("PKSHIP-")
+                            && !GhnSimulatorPolicy.isSimulatorCode(existingTracking);
+                    if (shipmentId > 0 && (linkedRealGhn || Set.of("SHIPPED", "IN_TRANSIT", "DELIVERED", "RETURNED")
+                            .contains(normalizedExistingShipmentStatus))) {
                         throw new IllegalArgumentException(
                                 "Vận đơn đã bàn giao hoặc kết thúc không thể bàn giao lại hay thay mã vận đơn từ Workshop. "
                                         + "Hãy cập nhật vận đơn hiện tại hoặc liên hệ Admin.");
@@ -1088,6 +1169,17 @@ public final class WorkshopDao {
                                         "Vận đơn đang có khiếu nại. Admin phải xử lý trước khi bàn giao lại.");
                             }
                         }
+                    }
+                    GhnShippingService.CreatedShipment created = null;
+                    if (autoGhn) {
+                        if (!tracking.isEmpty()) throw new IllegalArgumentException("Không nhập mã vận đơn khi chọn GHN tự động.");
+                        if (shipmentId > 0 && !"PREPARING".equals(normalizedExistingShipmentStatus))
+                            throw new IllegalArgumentException("Không tự tạo vận đơn thay thế kiện đã tồn tại. Liên hệ Admin.");
+                        try { created = createGhnForOrder(conn, orderId, shopId, orderCode); }
+                        catch (GhnShippingService.ShippingUnavailable e) {
+                            throw new IllegalArgumentException(e.getMessage(), e);
+                        }
+                        effectiveTracking = created.orderCode();
                     }
                     if (shipmentId > 0) {
                         try (PreparedStatement ps = conn.prepareStatement(
@@ -1121,6 +1213,25 @@ public final class WorkshopDao {
                         }
                     }
 
+                    if (created != null) {
+                        if (shipmentId <= 0) throw new SQLException("Không lưu được mã vận đơn GHN.");
+                        // Creation is a pickup request, not evidence of a parcel already picked up.
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "UPDATE shipments SET status='PREPARING',shipped_at=NULL,"
+                                + "estimated_delivery_at=COALESCE(?,estimated_delivery_at) WHERE shipment_id=?")) {
+                            ps.setTimestamp(1, created.eta()==null ? null : Timestamp.valueOf(created.eta()));
+                            ps.setLong(2, shipmentId);
+                            if (ps.executeUpdate()!=1) throw new SQLException("Không cập nhật được vận đơn GHN.");
+                        }
+                        if (created.eta()!=null) {
+                            try (PreparedStatement ps = conn.prepareStatement("UPDATE orders SET estimated_delivery_at=? WHERE order_id=?")) {
+                                ps.setTimestamp(1,Timestamp.valueOf(created.eta()));
+                                ps.setLong(2,orderId);
+                                ps.executeUpdate();
+                            }
+                        }
+                    }
+
                     // Update only this workshop's line items. The order-level status moves to
                     // SHIPPED only after every line item has been handed off.
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -1145,33 +1256,35 @@ public final class WorkshopDao {
                                     + "shipping_status=? WHERE order_id=?")) {
                         ps.setLong(1, pendingItems);
                         ps.setString(2, OrderStatus.SHIPPED);
-                        ps.setString(3, OrderStatus.SHIPPING_IN_TRANSIT);
+                        ps.setString(3, autoGhn ? OrderStatus.SHIPPING_PREPARING : OrderStatus.SHIPPING_IN_TRANSIT);
                         ps.setLong(4, orderId);
                         ps.executeUpdate();
                     }
                     if (pendingItems == 0 && !OrderStatus.SHIPPED.equals(currentStatus)) {
                         OrderDao.insertHistory(conn, orderId, ownerUserId, currentStatus, OrderStatus.SHIPPED,
-                                "Tất cả xưởng đã bàn giao các kiện hàng cho đơn vị vận chuyển."
+                                (autoGhn ? "Đã tạo vận đơn GHN, chờ hãng lấy hàng." : "Tất cả xưởng đã bàn giao các kiện hàng cho đơn vị vận chuyển.")
                                         + (note.isEmpty() ? "" : " Ghi chú xưởng: " + note));
                     }
                     if (shipmentId > 0) {
                         try (PreparedStatement ps = conn.prepareStatement(
                                 "INSERT INTO shipment_events (shipment_id, order_id, shop_id, event_code, event_title, description, created_by_user_id, occurred_at)"
-                                        + " VALUES (?, ?, ?, 'SHIPPED', 'Đơn hàng đang được giao', ?, ?, NOW())")) {
+                                        + " VALUES (?, ?, ?, ?, ?, ?, ?, NOW())")) {
                             ps.setLong(1, shipmentId);
                             ps.setLong(2, orderId);
                             ps.setLong(3, shopId);
-                            ps.setString(4, effectiveCarrier + " · Mã vận đơn: " + effectiveTracking
+                            ps.setString(4,autoGhn ? "PREPARING" : "SHIPPED");
+                            ps.setString(5,autoGhn ? "Đã tạo vận đơn GHN — chờ lấy hàng" : "Đơn hàng đang được giao");
+                            ps.setString(6, effectiveCarrier + " · Mã vận đơn: " + effectiveTracking
                                     + (note.isEmpty() ? "" : " · " + note));
-                            ps.setLong(5, ownerUserId);
+                            ps.setLong(7, ownerUserId);
                             ps.executeUpdate();
                         }
                     }
                     try {
                         vn.edu.hcmuaf.fit.tmdt_nhomle.service.NotificationService.notifyUser(
                                 conn, customerId, "SHIPMENT_UPDATED",
-                                "Đơn " + orderCode + " đang được giao hàng",
-                                "Xưởng đã gửi hàng qua " + effectiveCarrier + " (mã vận đơn " + effectiveTracking + ").",
+                                "Đơn " + orderCode + (autoGhn ? " đang chờ GHN lấy hàng" : " đang được giao hàng"),
+                                (autoGhn ? "Đã tạo yêu cầu lấy hàng qua " : "Xưởng đã gửi hàng qua ") + effectiveCarrier + " (mã vận đơn " + effectiveTracking + ").",
                                 "/order-tracking?code=" + orderCode, "ORDER", orderId);
                     } catch (Exception ignored) { }
                 } else {

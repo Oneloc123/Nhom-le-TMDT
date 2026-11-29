@@ -15,7 +15,7 @@ public final class GhnSimulatorPolicy {
     }
 
     public static boolean enabled(String flag, String environment) {
-        return "true".equalsIgnoreCase(flag) && "staging".equalsIgnoreCase(environment);
+        return flag != null && environment != null && "true".equalsIgnoreCase(flag.trim()) && "staging".equalsIgnoreCase(environment.trim());
     }
 
     public static boolean isSimulatorCarrier(String carrier) {

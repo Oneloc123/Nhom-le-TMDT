@@ -462,10 +462,12 @@ public final class DeliveryAutomationDao {
         long total;
         long delivered;
         long failed;
+        long preparing;
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT COUNT(*) total,"
                 + "COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status,''))) IN ('DELIVERED','COMPLETED','ĐÃ GIAO') THEN 1 ELSE 0 END),0) delivered,"
                 + "COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status,''))) IN ('FAILED','GIAO THẤT BẠI') THEN 1 ELSE 0 END),0) failed"
+                + ",COALESCE(SUM(CASE WHEN UPPER(TRIM(COALESCE(status,'')))='PREPARING' THEN 1 ELSE 0 END),0) preparing"
                 + " FROM shipments WHERE order_id=?")) {
             ps.setLong(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -473,6 +475,7 @@ public final class DeliveryAutomationDao {
                 total = rs.getLong("total");
                 delivered = rs.getLong("delivered");
                 failed = rs.getLong("failed");
+                preparing = rs.getLong("preparing");
             }
         }
         long returned;
@@ -485,6 +488,7 @@ public final class DeliveryAutomationDao {
         String shipping = total > 0 && delivered == total ? OrderStatus.SHIPPING_DELIVERED
                 : returned > 0 ? OrderStatus.SHIPPING_RETURNED
                 : failed > 0 ? OrderStatus.SHIPPING_FAILED
+                : total > 0 && preparing == total ? OrderStatus.SHIPPING_PREPARING
                 : OrderStatus.SHIPPING_IN_TRANSIT;
         try (PreparedStatement ps = conn.prepareStatement("UPDATE orders SET shipping_status=? WHERE order_id=?")) {
             ps.setString(1, shipping); ps.setLong(2, orderId); ps.executeUpdate();
