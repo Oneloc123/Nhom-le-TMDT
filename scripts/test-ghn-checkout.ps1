@@ -27,9 +27,13 @@ if (-not $token) {
 }
 if (-not $shop) { $shop = (Read-Host 'GHN Shop ID matching this token').Trim() }
 if (-not $Environment) {
-    $Environment = $scopedEnv
-    if (-not $Environment) { $Environment = EnvValue 'GHN_ENV' }
-    if (-not $Environment) { $Environment = 'staging' }
+    $resolvedEnvironment = $scopedEnv
+    if (-not $resolvedEnvironment) { $resolvedEnvironment = EnvValue 'GHN_ENV' }
+    if (-not $resolvedEnvironment) { $resolvedEnvironment = 'staging' }
+    if ($resolvedEnvironment -notin @('staging','production')) {
+        throw 'GHN_CHECKOUT_ENV or GHN_ENV must be staging or production.'
+    }
+    $Environment = $resolvedEnvironment.ToLowerInvariant()
 }
 if (-not $token -or $shop -notmatch '^[1-9][0-9]*$' -or $Environment -notin @('staging','production')) {
     throw 'Invalid checkout configuration.'
