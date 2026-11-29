@@ -59,13 +59,16 @@ export function renderFinanceGuide(contextPath = "") {
     ])+`<div class="finance-guide-actions">${link(contextPath,"/admin/delivery-disputes","Khiếu nại giao hàng")}${link(contextPath,"/admin/returns","Đổi trả / Hoàn tiền")}${link(contextPath,"/admin/finance/refunds","Điều chỉnh hoàn tiền")}</div>`)}
     ${section("trace","07 · Đọc đúng mã và kiểm tra cùng một đơn","Một đơn có thể có nhiều vận đơn; không đổi mã đơn theo từng xưởng.",`
       <div class="finance-guide-table"><table class="data-table"><thead><tr><th>Mã</th><th>Ví dụ minh họa</th><th>Dùng ở đâu</th></tr></thead><tbody>
-      <tr><td>Mã đơn hàng</td><td>PK-20261129-000001</td><td>Customer, Workshop, Shipper, Admin, tài chính; cùng orders.order_code.</td></tr>
+      <tr><td>Mã đơn hàng</td><td>PK-12345678-000001</td><td>Customer, Workshop, Shipper, Admin, tài chính; cùng orders.order_code.</td></tr>
       <tr><td>Mã vận đơn</td><td>PKSIM-... (mỗi kiện một mã)</td><td>GHN Simulator, Workshop, Customer tracking, Admin vận đơn; shipments.tracking_number.</td></tr>
       <tr><td>ID nội bộ</td><td>25009</td><td>order_id / shipment_id / order_item_id; dùng cho API, không phải mã khách tra cứu.</td></tr>
       <tr><td>Mã đối soát COD</td><td>SIM-COD-25009</td><td>Tham chiếu thu tiền mô phỏng theo order_id; không phải mã đơn hay mã vận đơn.</td></tr>
       <tr><td>Mã thanh toán / chi trả</td><td>PAYMENT-... / mã ngân hàng</td><td>Sổ cái, đối soát thanh toán, quyết toán.</td></tr></tbody></table></div>
       ${steps([["Lấy mã chuẩn từ Customer","Mở lịch sử mua hàng, sao chép chính xác mã PK-..."],["Tìm cùng mã tại Admin","Nhập mã đơn vào trang Vận đơn. So sánh từng mã vận đơn và xưởng, không so mã đơn với ID nội bộ."],["Kiểm tra tài chính","Tìm mã đơn trong danh sách phân bổ và sổ cái gần đây. Kỳ quyết toán nhóm nhiều đơn theo xưởng và tháng, không có một mã đơn duy nhất."]])}
-      <div class="finance-guide-actions">${link(contextPath,"/admin/shipments","Tra cứu vận đơn")}${link(contextPath,"/admin/orders","Danh sách đơn")}${link(contextPath,"/admin/finance/allocations","Phân bổ")}</div>`)}
+      <form class="table-toolbar finance-guide-search" method="get" action="${esc(contextPath)}/admin/shipments">
+        <label class="search-box"><input name="q" type="search" maxlength="120" required placeholder="Nhập mã đơn PK-... hoặc mã vận đơn PKSIM-..." aria-label="Mã đơn hoặc mã vận đơn"></label>
+        <input type="hidden" name="status" value="ALL"><button class="button" type="submit">Tra cứu trong vận đơn</button>
+      </form><div class="finance-guide-actions">${link(contextPath,"/admin/shipments","Tra cứu vận đơn")}${link(contextPath,"/admin/orders","Danh sách đơn")}${link(contextPath,"/admin/finance/allocations","Phân bổ")}</div>`)}
     ${section("faq","08 · Vì sao không thấy dữ liệu?","Kiểm tra nhanh trước khi kết luận lỗi.",`
       <details open><summary>Không thấy nút chuyển COD</summary><p>Kiểm tra tất cả kiện đã DELIVERED và có xác minh GHN, đơn là COD chưa đối soát hoặc đặt cọc hợp lệ, tất cả kiện thuộc GHN Simulator. Đơn online không có nút này.</p></details>
       <details><summary>Đã giao nhưng tiền xưởng vẫn đang giữ</summary><p>Kiểm tra khách đã xác nhận từng kiện, trạng thái đơn hoàn thành, tiền đã thu và không còn khiếu nại/đổi trả mở.</p></details>
