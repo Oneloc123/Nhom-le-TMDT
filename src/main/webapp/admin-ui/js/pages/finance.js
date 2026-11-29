@@ -45,6 +45,7 @@ function policyPanel(policy) {
 
 function dashboard(summary, policy, contextPath) {
   const links = [
+    ["finance-guide", "Hướng dẫn đối soát A–Z", "Thực hành COD, online, đặt cọc, quyết toán và hoàn tiền theo từng bước.", "help", 8, "chủ đề hướng dẫn"],
     ["finance-cod", "COD chờ xác nhận", "Kiểm tra tiền COD hãng vận chuyển đã chuyển về.", "map", summary.pendingCodCount || 0, "đơn cần đối soát"],
     ["finance-settlements", "Quyết toán theo tháng", "Tổng hợp khoản phải trả và xác nhận chuyển tiền cho xưởng.", "chart", summary.readySettlementCount || 0, "kỳ chờ chi"],
     ["finance-refunds", "Điều chỉnh hoàn tiền", "Theo dõi khoản hoàn, đảo hoa hồng và thu hồi từ xưởng.", "check", summary.openRefundCount || 0, "điều chỉnh đang mở"],
@@ -75,7 +76,7 @@ function dashboard(summary, policy, contextPath) {
     </section>`;
 }
 
-function codPage(rows) {
+function codPage(rows, contextPath) {
   return `<section class="panel finance-section">
     <div class="panel-heading"><div><h2>COD chờ nền tảng xác nhận đã nhận tiền</h2>
       <p>Chỉ xác nhận sau khi đối chiếu sao kê/chứng từ và mã tham chiếu chuyển COD của đơn vị vận chuyển.</p></div>
@@ -85,7 +86,7 @@ function codPage(rows) {
       <tbody>${rows.length ? rows.map(row => `<tr>
         <td class="cell-primary">${esc(row.orderCode)}</td><td>${esc(row.shops || "—")}</td>
         <td class="cell-number">${money(row.amount)}</td><td>${dateTime(row.createdAt)}</td>
-        <td>${row.simulated ? "Đối soát tại GHN Simulator" : row.canReconcile ? `<button class="button small" data-action="finance-cod-receive" data-id="${esc(row.orderId)}">Xác nhận tiền COD đã về</button>` : "Chờ giao đủ kiện hàng"}</td>
+        <td>${row.simulated ? `<a href="${esc(contextPath)}/admin/ghn-simulator" target="_blank" rel="noopener">Đối soát tại GHN Simulator</a>` : row.canReconcile ? `<button class="button small" data-action="finance-cod-receive" data-id="${esc(row.orderId)}" data-order-code="${esc(row.orderCode)}">Xác nhận tiền COD đã về</button>` : "Chờ giao đủ kiện hàng"}</td>
       </tr>`).join("") : emptyRow(5, "Không có đơn COD nào đang chờ đối soát.")}</tbody>
     </table></div>
   </section>`;
@@ -179,7 +180,7 @@ export function renderFinance(route = "finance", data = {}, contextPath = "") {
     "finance-cod": {
       title: "COD chờ nền tảng xác nhận đã nhận tiền",
       description: "Đối chiếu chứng từ tiền COD thực tế đã về trước khi ghi nhận thanh toán.",
-      content: codPage(codRows)
+      content: codPage(codRows, contextPath)
     },
     "finance-settlements": {
       title: "Quyết toán theo tháng",
