@@ -4,6 +4,7 @@ const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || 
 
 const financeChildren = [
   { key: "finance", label: "Dashboard", href: "/admin/finance", icon: "grid" },
+  { key: "finance-guide", label: "Hướng dẫn đối soát A–Z", href: "/admin/finance/guide", icon: "help" },
   { key: "finance-cod", label: "COD chờ nền tảng xác nhận đã nhận tiền", href: "/admin/finance/cod", icon: "map" },
   { key: "finance-settlements", label: "Quyết toán theo tháng", href: "/admin/finance/settlements", icon: "chart" },
   { key: "finance-refunds", label: "Điều chỉnh hoàn tiền", href: "/admin/finance/refunds", icon: "check" },
@@ -45,6 +46,7 @@ export function currentRoute(contextPath = "") {
   if (path.startsWith("/admin/finance/")) {
     const segment = path.slice("/admin/finance/".length).split("/")[0];
     const route = ({
+      guide: "finance-guide",
       cod: "finance-cod",
       settlements: "finance-settlements",
       refunds: "finance-refunds",
