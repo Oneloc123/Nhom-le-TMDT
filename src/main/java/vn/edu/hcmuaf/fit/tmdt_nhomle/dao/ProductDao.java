@@ -23,7 +23,7 @@ public final class ProductDao {
     private static final String SELECT_COLUMNS =
             "SELECT p.product_id, p.category_id, c.category_name, "
                     + "p.product_name, p.slug, p.description,"
-                    + " p.brand, p.base_unit, p.is_customizable, p.is_active,"
+                    + " p.brand, p.base_unit, p.is_customizable, p.is_active, p.search_keywords, p.view_count,"
                     + " (SELECT i.image_url FROM product_images i "
                     + " WHERE i.product_id = p.product_id"
                     + " AND i.image_url IS NOT NULL AND TRIM(i.image_url) <> ''"
@@ -78,6 +78,30 @@ public final class ProductDao {
         } catch (SQLException e) {
             throw DataAccessException.of(e);
         }
+    }
+
+    /** Stable catalog traversal without the website page-count/result caps. */
+    public static List<Product> listPublicAfter(long afterId, int batchSize) {
+        List<Product> result = new ArrayList<>();
+        try (Connection conn = Database.getConnection();
+             PreparedStatement ps = preparePublicCatalogPage(conn, afterId, batchSize)) {
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) result.add(mapSummary(rs));
+            }
+            loadOffers(conn, result, null);
+            return result;
+        } catch (SQLException error) {
+            throw DataAccessException.of(error);
+        }
+    }
+
+    static PreparedStatement preparePublicCatalogPage(Connection conn, long afterId, int batchSize) throws SQLException {
+        String sql = SELECT_COLUMNS + " AND p.product_id > ? GROUP BY p.product_id, c.category_name"
+                + " ORDER BY p.product_id ASC LIMIT ?";
+        PreparedStatement ps = conn.prepareStatement(sql);
+        ps.setLong(1, Math.max(0, afterId));
+        ps.setInt(2, Math.max(1, Math.min(batchSize, 200)));
+        return ps;
     }
 
     public static long count(SearchCriteria criteria) {
@@ -407,6 +431,8 @@ public final class ProductDao {
         p.setSlug(rs.getString("slug"));
         p.setDescription(rs.getString("description"));
         p.setBrand(rs.getString("brand"));
+        p.setSearchKeywords(rs.getString("search_keywords"));
+        p.setViewCount(rs.getInt("view_count"));
         p.setBaseUnit(rs.getString("base_unit"));
         p.setCustomizable(rs.getBoolean("is_customizable"));
         p.setActive(rs.getBoolean("is_active"));
