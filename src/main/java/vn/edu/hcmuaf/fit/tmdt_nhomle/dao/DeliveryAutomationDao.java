@@ -215,7 +215,7 @@ public final class DeliveryAutomationDao {
             String receiptStatus;
             LocalDateTime deadline;
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT receipt_status,receipt_deadline_at,carrier_delivery_verified_at"
+                    "SELECT receipt_status,receipt_deadline_at,carrier_delivery_verified_at,status,carrier_provider"
                     + " FROM shipments WHERE shipment_id=? AND order_id=? FOR UPDATE")) {
                 ps.setLong(1, shipmentId);
                 ps.setLong(2, order.orderId());
@@ -224,7 +224,9 @@ public final class DeliveryAutomationDao {
                     receiptStatus = rs.getString("receipt_status");
                     Timestamp value = rs.getTimestamp("receipt_deadline_at");
                     deadline = value == null ? null : value.toLocalDateTime();
-                    if (!"WAITING".equalsIgnoreCase(receiptStatus) || deadline == null
+                    if (!"DELIVERED".equals(ShipmentPolicy.normalize(rs.getString("status")))
+                            || !"GHN".equals(rs.getString("carrier_provider"))
+                            || !"WAITING".equalsIgnoreCase(receiptStatus) || deadline == null
                             || deadline.isAfter(LocalDateTime.now(APP_ZONE))
                             || rs.getTimestamp("carrier_delivery_verified_at") == null) return null;
                 }
@@ -243,7 +245,7 @@ public final class DeliveryAutomationDao {
                     "GHN đã xác nhận giao thành công; khách không gửi khiếu nại và không xác nhận trong thời hạn 72 giờ.",
                     LocalDateTime.now(APP_ZONE));
             NotificationService.notifyUser(conn, order.customerId(), "RECEIPT_AUTO_CONFIRMED",
-                    "Đơn hàng được tự động xác nhận hoàn tất",
+                    "Kiện hàng được tự động xác nhận",
                     "Đơn " + order.orderCode() + " đã được tự động xác nhận nhận hàng sau 72 giờ kể từ khi GHN báo giao thành công. Nếu cần hỗ trợ sau giao hàng, bạn vẫn có thể gửi yêu cầu theo chính sách đổi trả.",
                     "/purchase-history", "SHIPMENT", shipmentId);
 
@@ -352,6 +354,10 @@ public final class DeliveryAutomationDao {
             }
         }
         OrderContext order = lockOrder(conn, orderId);
+        if (order == null || OrderStatus.CANCELLED.equals(order.orderStatus())) {
+            markEvent(conn, eventId, shipmentId, "IGNORED", "Đơn đã hủy hoặc không tồn tại.");
+            return;
+        }
         String currentStatus;
         String currentCarrierStatus;
         LocalDateTime lastStatusAt;
