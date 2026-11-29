@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Admin-only via AuthFilter; independent shipper UI for staging data. */
-@WebServlet("/admin/ghn-simulator")
+@WebServlet(urlPatterns = {"/admin/ghn-simulator", "/admin/ghn-simulator/"})
 public final class GhnSimulatorServlet extends HttpServlet {
     private static final Map<String, String> LABELS = Map.of(
             "picked", "Đã lấy hàng", "transporting", "Đang vận chuyển",
@@ -34,6 +34,8 @@ public final class GhnSimulatorServlet extends HttpServlet {
     private boolean available(HttpServletResponse response) throws IOException {
         response.setHeader("Cache-Control", "no-store");
         if (!GhnSimulatorPolicy.enabled()) {
+            System.getLogger(GhnSimulatorServlet.class.getName()).log(System.Logger.Level.WARNING,
+                    "GHN Simulator disabled: requires GHN_ENV=staging and GHN_SIMULATOR_ENABLED=true.");
             response.sendError(404);
             return false;
         }
