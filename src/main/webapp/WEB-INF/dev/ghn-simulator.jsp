@@ -56,10 +56,11 @@
     <c:forEach var="cod" items="${codOrders}">
         <article class="card">
             <div class="top"><h3>Đơn <c:out value="${cod.orderCode}"/></h3><strong><c:out value="${cod.amount}"/> VND</strong></div>
+            <c:if test="${cod.printBalance}"><p>Đã đặt cọc: <c:out value="${cod.deposit}"/> VND · Số tiền còn lại cần đối soát ở trên.</p></c:if>
             <form method="post" class="actions" action="${pageContext.request.contextPath}/admin/ghn-simulator">
                 <input type="hidden" name="csrfToken" value="<c:out value='${csrfToken}'/>">
                 <input type="hidden" name="orderId" value="<c:out value='${cod.orderId}'/>">
-                <button type="submit" name="action" value="remitCod">Mô phỏng chuyển COD về PrintKraft</button>
+                <button type="submit" name="action" value="${cod.printBalance ? 'remitPrintBalance' : 'remitCod'}">Mô phỏng chuyển COD về PrintKraft</button>
             </form>
         </article>
     </c:forEach>
