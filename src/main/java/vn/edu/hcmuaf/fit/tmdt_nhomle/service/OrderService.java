@@ -136,10 +136,10 @@ public class OrderService {
         List<PrintPriceOption> selected = pricing.options().stream().filter(option ->
                 ("COLOR".equals(option.type()) && option.value().equals(request.colorOption()))
                         || ("FINISH".equals(option.type()) && option.value().equals(request.postProcessingOption()))).toList();
-        if (request.colorOption() != null && selected.stream().noneMatch(option -> "COLOR".equals(option.type()))) {
+        if (request.colorOption() != null && !request.colorOption().isBlank() && selected.stream().noneMatch(option -> "COLOR".equals(option.type()))) {
             throw new IllegalArgumentException("Màu đã chọn không còn được xưởng hỗ trợ.");
         }
-        if (request.postProcessingOption() != null && selected.stream().noneMatch(option -> "FINISH".equals(option.type()))) {
+        if (request.postProcessingOption() != null && !request.postProcessingOption().isBlank() && selected.stream().noneMatch(option -> "FINISH".equals(option.type()))) {
             throw new IllegalArgumentException("Gia công đã chọn không còn được xưởng hỗ trợ.");
         }
         return printPriceEstimator.estimate(model, pricing.profile(), request.infillPercent(), request.layerHeightMm(),

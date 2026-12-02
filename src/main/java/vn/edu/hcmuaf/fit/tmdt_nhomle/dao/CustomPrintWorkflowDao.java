@@ -234,7 +234,7 @@ public final class CustomPrintWorkflowDao {
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setLong(1, shopId); ps.setString(2, workflowType); ps.setString(3, technology);
                     ps.setString(4, material); ps.setInt(5, infill); ps.setBigDecimal(6, layerHeight);
-                    ps.setInt(7, quantity); setNullable(ps, 8, color); setNullable(ps, 9, finish);
+                    ps.setInt(7, quantity); setNullable(ps, 8, color == null || color.isBlank() ? null : color); setNullable(ps, 9, finish == null || finish.isBlank() ? null : finish);
                     setNullable(ps, 10, note);
                     if (estimate == null) ps.setNull(11, java.sql.Types.DECIMAL); else ps.setBigDecimal(11, estimate.totalEstimate());
                     ps.setBoolean(12, dimensionsConfirmed); ps.setString(13, newStatus);
