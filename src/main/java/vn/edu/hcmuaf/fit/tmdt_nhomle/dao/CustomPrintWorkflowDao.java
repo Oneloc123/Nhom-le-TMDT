@@ -611,7 +611,7 @@ public final class CustomPrintWorkflowDao {
 
     private static double[] parseDimensions(String raw){
         if(raw==null||raw.isBlank())return null;
-        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?<![A-Za-z0-9.])[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)").matcher(raw);
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?<![A-Za-z0-9.])[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)").matcher(raw.replaceAll("(?<=\\d)\\s*[xX×]\\s*(?=[+-]?(?:\\d|\\.))", " "));
         double[] dimensions=new double[3];int count=0;
         while(m.find()){
             if(count==3)return null;
