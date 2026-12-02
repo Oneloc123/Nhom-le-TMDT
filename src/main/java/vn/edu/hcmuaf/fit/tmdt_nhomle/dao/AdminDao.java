@@ -288,6 +288,7 @@ public final class AdminDao {
                     + " WHERE sp.shop_id = ? ORDER BY p.product_name, sp.shop_product_id LIMIT 50", id));
             row.put("productCount", scalar("SELECT COUNT(DISTINCT product_id) FROM shop_products WHERE shop_id = ?", id));
             row.put("orderCount", scalar("SELECT COUNT(DISTINCT order_id) FROM order_items WHERE shop_id = ?", id));
+            row.put("verificationHistory", AdminOperationsDao.sellerVerificationHistory(id));
         });
         return seller;
     }
@@ -415,19 +416,43 @@ public final class AdminDao {
     }
 
     public static Map<String, Object> listOrders(String query, String status, String paymentStatus,
+                                                 String rawFromDate, String rawToDate, String rawDateSort,
                                                  int page, int pageSize) {
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         appendSearch(where, args, query, "CAST(o.order_id AS CHAR)", "o.order_code", "u.full_name", "u.email", "u.phone");
         if (notAll(status)) { args.add(filterValue(status, "Trạng thái đơn hàng")); where.append(" AND o.status = ?"); }
         if (notAll(paymentStatus)) { args.add(filterValue(paymentStatus, "Trạng thái thanh toán")); where.append(" AND o.payment_status = ?"); }
+
+        LocalDate fromDate = optionalDate(rawFromDate, "Ngày bắt đầu");
+        LocalDate toDate = optionalDate(rawToDate, "Ngày kết thúc");
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new IllegalArgumentException("Ngày bắt đầu không được sau ngày kết thúc.");
+        }
+        if (fromDate != null) {
+            where.append(" AND o.placed_at >= ?");
+            args.add(Timestamp.valueOf(fromDate.atStartOfDay()));
+        }
+        if (toDate != null) {
+            where.append(" AND o.placed_at < ?");
+            args.add(Timestamp.valueOf(toDate.plusDays(1).atStartOfDay()));
+        }
+
+        String dateSort = rawDateSort == null || rawDateSort.isBlank() ? "newest" : rawDateSort.trim();
+        if (!List.of("newest", "oldest").contains(dateSort)) {
+            throw new IllegalArgumentException("Cách sắp xếp ngày đặt hàng không hợp lệ.");
+        }
+        String orderBy = "oldest".equals(dateSort)
+                ? "o.placed_at ASC, o.order_id ASC"
+                : "o.placed_at DESC, o.order_id DESC";
+
         String from = " FROM orders o LEFT JOIN users u ON u.user_id = o.user_id";
         String select = "SELECT o.order_id id, o.order_code code, o.user_id userId, u.full_name customerName,"
                 + " u.email customerEmail, u.phone customerPhone, o.subtotal, o.shipping_fee shippingFee,"
                 + " o.total_amount totalAmount, o.currency, o.status, o.payment_status paymentStatus,"
                 + " o.shipping_status shippingStatus, o.placed_at placedAt,"
                 + " (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.order_id) itemCount";
-        return page(select + from + where + " ORDER BY o.placed_at DESC, o.order_id DESC",
+        return page(select + from + where + " ORDER BY " + orderBy,
                 "SELECT COUNT(*)" + from + where, args, page, pageSize,
                 "SELECT DISTINCT status value FROM orders WHERE status IS NOT NULL ORDER BY status",
                 "SELECT DISTINCT payment_status value FROM orders WHERE payment_status IS NOT NULL ORDER BY payment_status");
@@ -490,6 +515,12 @@ public final class AdminDao {
                 }
                 if (!OrderStatus.canTransition(current, newStatus)) {
                     throw new IllegalArgumentException("Không thể chuyển trạng thái đơn từ “" + current + "” sang “" + newStatus + "”.");
+                }
+                if (OrderStatus.COMPLETED.equals(newStatus) && DeliveryDisputeDao.hasActiveDispute(conn, orderId)) {
+                    throw new IllegalArgumentException("Đơn hàng đang có khiếu nại giao hàng chưa được Admin xử lý.");
+                }
+                if (OrderStatus.COMPLETED.equals(newStatus) && !DeliveryDisputeDao.allShipmentsReceiptConfirmed(conn, orderId)) {
+                    throw new IllegalArgumentException("Đơn hàng còn kiện hàng chưa được khách xác nhận nhận hàng.");
                 }
                 StringBuilder sql = new StringBuilder("UPDATE orders SET status = ?");
                 if (OrderStatus.CANCELLED.equals(newStatus)) sql.append(", cancelled_at = NOW()");
@@ -619,7 +650,16 @@ public final class AdminDao {
         where.append(')');
     }
 
-    private static boolean notAll(String value) { return value != null && !value.isBlank() && !"All".equalsIgnoreCase(value); }
+    private static LocalDate optionalDate(String raw, String label) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException(label + " không hợp lệ. Vui lòng chọn ngày theo định dạng YYYY-MM-DD.");
+        }
+    }
+
+        private static boolean notAll(String value) { return value != null && !value.isBlank() && !"All".equalsIgnoreCase(value); }
     private static int safePageSize(int size) { return Math.min(Math.max(1, size), MAX_PAGE_SIZE); }
     private static String filterValue(String value, String label) {
         String normalized = value.trim();

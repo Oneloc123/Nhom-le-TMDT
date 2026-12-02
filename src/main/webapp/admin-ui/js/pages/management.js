@@ -103,7 +103,10 @@ function sellerActions(row) {
     if (state !== "INACTIVE") controls.push(`<button class="button secondary small" data-action="seller-status" data-id="${id}" data-status="INACTIVE">Ngừng</button>`);
     if (state !== "BLOCKED") controls.push(`<button class="button danger small" data-action="seller-status" data-id="${id}" data-status="BLOCKED">Chặn</button>`);
   }
-  if (row.verificationStatus === "PENDING") controls.push(`<button class="button small" data-action="seller-verify" data-id="${id}">Duyệt xác minh</button>`);
+  if (row.verificationStatus === "PENDING") {
+    controls.push(`<button class="button small" data-action="seller-verify" data-decision="APPROVE" data-id="${id}" data-shop-name="${esc(row.name || "")}">Duyệt hồ sơ</button>`);
+    controls.push(`<button class="button danger small" data-action="seller-verify" data-decision="REJECT" data-id="${id}" data-shop-name="${esc(row.name || "")}">Từ chối</button>`);
+  }
   return controls.join("");
 }
 
@@ -169,6 +172,31 @@ export function renderProducts(data, state, contextPath = "") {
     ${pageTable("Sản phẩm và dịch vụ in", "Giá lấy từ shop_products; Admin chỉ duyệt và quản lý hiển thị, không sửa nội dung seller.", columns, data, [], state, "/admin/products", contextPath, "Không tìm thấy sản phẩm")}`;
 }
 
+function orderFilterForm(route, contextPath, state, statuses, payments) {
+  const current = state.filters || {};
+  const select = (key, label, options) => `<label class="select-box"><span>${esc(label)}</span><select name="${esc(key)}">
+    <option value="All">Tất cả</option>${options.map(option => {
+      const value = typeof option === "string" ? option : option.value;
+      const text = typeof option === "string" ? option : option.label;
+      return `<option value="${esc(value)}" ${String(current[key] || "All") === String(value) ? "selected" : ""}>${esc(text)}</option>`;
+    }).join("")}</select></label>`;
+  const sort = String(current.dateSort || "newest");
+  return `<form class="table-toolbar order-filter-toolbar" method="get" action="${contextPath}${route}">
+    <label class="search-box">${icon("search")}<input type="search" name="q" value="${esc(current.q || "")}" placeholder="Tìm mã đơn, tên, email hoặc số điện thoại khách…" autocomplete="off"></label>
+    ${select("status", "Trạng thái đơn", statuses.map(item => ({ value: item.value, label: item.value })))}
+    ${select("payment", "Thanh toán", payments.map(item => ({ value: item.value, label: item.value })))}
+    <label class="select-box date-filter"><span>Từ ngày</span><input type="date" name="fromDate" value="${esc(current.fromDate || "")}" ${current.toDate ? `max="${esc(current.toDate)}"` : ""} aria-label="Ngày đặt hàng từ ngày"></label>
+    <label class="select-box date-filter"><span>Đến ngày</span><input type="date" name="toDate" value="${esc(current.toDate || "")}" ${current.fromDate ? `min="${esc(current.fromDate)}"` : ""} aria-label="Ngày đặt hàng đến ngày"></label>
+    <label class="select-box"><span>Sắp xếp ngày</span><select name="dateSort">
+      <option value="newest" ${sort === "newest" ? "selected" : ""}>Mới nhất trước</option>
+      <option value="oldest" ${sort === "oldest" ? "selected" : ""}>Cũ nhất trước</option>
+    </select></label>
+    <input type="hidden" name="page" value="1">
+    <button class="button secondary" type="submit">Lọc</button>
+    <a class="button secondary" href="${contextPath}${route}">Xóa lọc</a>
+  </form>`;
+}
+
 export function renderOrders(data, state, contextPath = "") {
   const view = state.filters?.view === "quotes" ? "quotes" : "orders";
   const route = "/admin/orders";
@@ -177,7 +205,13 @@ export function renderOrders(data, state, contextPath = "") {
   const statuses = data?.options?.set0 || [];
   const payments = data?.options?.set1 || [];
   const columns = [
-    { label: "Mã đơn", render: row => `<span class="cell-primary">${esc(row.code || `#${row.id}`)}</span><small class="cell-muted">${dateTimeLabel(row.placedAt)}</small>` },
+    { label: "Mã đơn", render: row => `<span class="cell-primary">${esc(row.code || `#${row.id}`)}</span>` },
+    { label: "Ngày đặt hàng", render: row => {
+      const placedAt = row.placedAt ? new Date(row.placedAt) : null;
+      const validDate = placedAt && !Number.isNaN(placedAt.getTime());
+      const time = validDate ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(placedAt) : "";
+      return `<span class="cell-primary">${esc(validDate ? dateLabel(placedAt) : "—")}</span>${time ? `<small class="cell-muted">${esc(time)}</small>` : ""}`;
+    } },
     { label: "Khách hàng", render: row => `<span>${esc(row.customerName || "Chưa có tên")}</span><small class="cell-muted">${esc(row.customerEmail || "")}</small>` },
     { label: "Số dòng hàng", key: "itemCount" },
     { label: "Tổng đơn", render: row => money(row.totalAmount) },
@@ -186,11 +220,8 @@ export function renderOrders(data, state, contextPath = "") {
     { label: "", render: row => detailButton("orders", row, "Xem chi tiết và lịch sử") }
   ];
   return `${heading("ORDER OPERATIONS", "Đơn hàng", "Theo dõi toàn bộ đơn; thay đổi trạng thái theo quy tắc nghiệp vụ và lưu lịch sử.")}${tabBar}
-    ${filterForm(route, contextPath, state, [
-    { key: "status", label: "Trạng thái đơn", options: statuses.map(item => ({ value: item.value, label: item.value })) },
-    { key: "payment", label: "Thanh toán", options: payments.map(item => ({ value: item.value, label: item.value })) }
-  ], "Tìm mã đơn, tên, email hoặc số điện thoại khách…")}
-    ${pageTable("Tất cả đơn hàng", "Trạng thái thanh toán chỉ đọc từ dữ liệu hiện có; cập nhật trạng thái đơn không thay đổi thanh toán.", columns, data, [], state, route, contextPath, "Không tìm thấy đơn hàng")}`;
+    ${orderFilterForm(route, contextPath, state, statuses, payments)}
+    ${pageTable("Tất cả đơn hàng", "Lọc theo ngày đặt hàng, trạng thái hoặc thanh toán; sắp xếp ngày ở cấp dữ liệu để áp dụng xuyên suốt các trang. Trạng thái thanh toán và trạng thái đơn được quản lý riêng.", columns, data, [], state, route, contextPath, "Không tìm thấy đơn hàng")}`;
 }
 
 export function renderQuotes(data, state, contextPath = "", embedded = false) {
@@ -246,6 +277,7 @@ export function renderEntityDetail(type, item, contextPath = "") {
       ${detailFields([["Chủ xưởng", esc(item.ownerName || "Chưa liên kết tài khoản")], ["Email chủ xưởng", esc(shown(item.ownerEmail))],
       ["Điện thoại chủ xưởng", esc(shown(item.ownerPhone))], ["Liên hệ xưởng", esc(shown(item.contactPhone))],
       ["Xác minh", badgeFor(item.verificationStatus)], ["Ngày tạo", dateTimeLabel(item.createdAt)], ["Mô tả", esc(shown(item.description)), true], ["Năng lực khai báo", esc(shown(item.specialties)), true]])}
+      ${item.verificationHistory?.length ? `<h3 class="mini-heading">Lịch sử duyệt hồ sơ</h3>${miniRows(item.verificationHistory, { title: row => `${row.action || "Cập nhật"} · ${row.fromStatus || "—"} → ${row.toStatus || "—"}`, subtitle: row => `${row.adminName || "Admin"} · ${dateTimeLabel(row.createdAt)}${row.note ? ` · ${row.note}` : ""}` }, "Chưa có lịch sử quyết định.")}` : ""}
       <div class="row-actions detail-actions">${actions}</div><h3 class="mini-heading">Sản phẩm của xưởng</h3>${products}`;
   }
   if (type === "products") {

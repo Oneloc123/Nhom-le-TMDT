@@ -200,6 +200,7 @@ public final class CustomPrintPricingDao {
                     if(hasDims&&maxDims!=null&&!fits(request.widthMm().doubleValue(),request.depthMm().doubleValue(),request.heightMm().doubleValue(),maxDims))continue;
                     if((!hasDims||maxDims==null)&&"DIRECT".equalsIgnoreCase(request.workflowType()))continue;
                     PrintPriceEstimate estimate=null;
+                    String estimateReason="Xưởng chưa có bảng giá đang hoạt động cho công nghệ và vật liệu đã chọn.";
                     Object rawProfileId=rs.getObject("profile_id");Long profileId=rawProfileId==null?null:((Number)rawProfileId).longValue();ShopPrintPriceProfile profile=null;ShopPricingConfig config=null;
                     if(profileId!=null){
                         profile=mapProfile(rs);config=new ShopPricingConfig(profile,options(conn,profile.profileId()),discounts(conn,profile.profileId()));
@@ -214,7 +215,11 @@ public final class CustomPrintPricingDao {
                             List<PrintPriceOption> selected=config.options().stream().filter(o->
                                     ("COLOR".equals(o.type())&&o.value().equals(color))||("FINISH".equals(o.type())&&o.value().equals(finish))).toList();
                             estimate=new PrintPriceEstimator().estimate(model,profile,infill,layer,quantity,selected,config.discounts(),dimensionsConfirmed);
-                        }catch(IllegalArgumentException ignored){ /* Quotes remain available when estimation cannot be trusted. */ }
+                        }catch(IllegalArgumentException e){
+                            estimateReason=maxDims==null?"Xưởng chưa khai báo kích thước máy hợp lệ.":e.getMessage();
+                            java.util.logging.Logger.getLogger(CustomPrintPricingDao.class.getName())
+                                    .log(java.util.logging.Level.FINE, "Estimate unavailable for shop {0}: {1}", new Object[]{shopId, estimateReason});
+                        }
                     }else if(!hasCapability(rs.getString("capabilities"),technology)||!hasCapability(rs.getString("capabilities"),material)){
                         continue;
                     }
@@ -227,7 +232,7 @@ public final class CustomPrintPricingDao {
                     Double shopLatitude=storedLatitude==null?null:storedLatitude.doubleValue(),shopLongitude=storedLongitude==null?null:storedLongitude.doubleValue();
                     row.put("distanceKm",customerLatitude==null||customerLongitude==null||shopLatitude==null||shopLongitude==null?null:distanceKm(customerLatitude,customerLongitude,shopLatitude,shopLongitude));
                     row.put("estimatedTotal",estimate==null?null:estimate.totalEstimate());row.put("productionDays",estimate==null?(profile==null?(rs.getInt("estimated_lead_days")>0?rs.getInt("estimated_lead_days"):3):profile.productionDays()):estimate.productionDays());
-                    row.put("estimateDisclaimer",estimate==null?"Cần xưởng kiểm tra mô hình trước khi báo giá.":estimate.disclaimer());
+                    row.put("estimateDisclaimer",estimate==null?estimateReason:estimate.disclaimer());
                     row.put("options",profile==null?List.of():optionMaps(conn,profile.profileId()));row.put("matchScore",estimate==null?70:100);
                     rows.add(row);
                 }
@@ -294,7 +299,7 @@ public final class CustomPrintPricingDao {
     private static boolean supportsFormat(String formats,String ext){if(formats==null||formats.isBlank())return false;for(String value:formats.toLowerCase(java.util.Locale.ROOT).split("[,;\\s]+")){String clean=value.replace(".","").trim();if(clean.equals(ext))return true;}return false;}
     private static double[] parseDimensions(String text){
         if(text==null||text.isBlank())return null;
-        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?<![A-Za-z0-9.])[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)").matcher(text);
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?<![A-Za-z0-9.])[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)").matcher(text.replaceAll("(?<=\\d)\\s*[xX×]\\s*(?=[+-]?(?:\\d|\\.))", " "));
         double[] dimensions=new double[3];int count=0;
         while(m.find()){
             if(count==3)return null;

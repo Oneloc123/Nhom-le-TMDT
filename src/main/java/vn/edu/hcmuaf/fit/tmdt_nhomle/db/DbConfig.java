@@ -37,8 +37,8 @@ public final class DbConfig {
         this.host = envOrProp("PK_DB_HOST", "db.host", fileProps, DEFAULT_HOST);
         this.port = parseIntSafe(envOrProp("PK_DB_PORT", "db.port", fileProps, DEFAULT_PORT), 3306);
         this.database = envOrProp("PK_DB_NAME", "db.name", fileProps, DEFAULT_NAME);
-        this.user = envOrProp("PK_DB_USER", "db.user", fileProps, DEFAULT_USER);
-        this.password = envOrProp("PK_DB_PASSWORD", "db.password", fileProps, DEFAULT_PASSWORD);
+        this.user = envOrProps("PK_DB_USER", fileProps, DEFAULT_USER, "db.user", "db.username");
+        this.password = envOrProps("PK_DB_PASSWORD", fileProps, DEFAULT_PASSWORD, "db.password", "db.pass");
     }
 
     public static DbConfig get() {
@@ -84,13 +84,19 @@ public final class DbConfig {
     }
 
     private static String envOrProp(String envKey, String propKey, Properties props, String defaultValue) {
+        return envOrProps(envKey, props, defaultValue, propKey);
+    }
+
+    private static String envOrProps(String envKey, Properties props, String defaultValue, String... propKeys) {
         String env = System.getenv(envKey);
         if (env != null && !env.isBlank()) {
             return env.trim();
         }
-        String prop = props.getProperty(propKey);
-        if (prop != null && !prop.isBlank()) {
-            return prop.trim();
+        for (String propKey : propKeys) {
+            String prop = props.getProperty(propKey);
+            if (prop != null && !prop.isBlank()) {
+                return prop.trim();
+            }
         }
         return defaultValue;
     }

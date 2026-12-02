@@ -50,7 +50,7 @@ public final class ShopDao {
                         + " OR LOWER(s.search_keywords) LIKE ?"
                         + " OR LOWER(s.province) LIKE ? OR LOWER(s.district) LIKE ?)");
             }
-            sql.append(" ORDER BY s.average_rating DESC, s.shop_name LIMIT ").append(MAX_RESULTS);
+            sql.append(" ORDER BY average_rating DESC, s.shop_name LIMIT ").append(MAX_RESULTS);
             try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
                 if (!normalized.isEmpty()) {
                     String like = "%" + normalized + "%";
@@ -73,7 +73,8 @@ public final class ShopDao {
     public static Optional<Store> findById(long shopId) {
         try (Connection conn = Database.getConnection()) {
             String sql = "SELECT " + columns(conn) + " FROM print_shops s WHERE s.shop_id = ?"
-                    + " AND (s.status IS NULL OR s.status NOT IN ('INACTIVE','BLOCKED'))";
+                    + " AND (s.status IS NULL OR s.status NOT IN ('INACTIVE','BLOCKED'))"
+                    + " AND (s.verification_status = 'VERIFIED' OR s.verification_status IS NULL)";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setLong(1, shopId);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -85,6 +86,31 @@ public final class ShopDao {
         }
     }
 
+    /** Public catalog traversal; MAX_RESULTS remains applicable to the existing website search. */
+    public static List<Store> listPublicAfter(long afterId, int batchSize) {
+        List<Store> stores = new ArrayList<>();
+        try (Connection conn = Database.getConnection();
+             PreparedStatement ps = preparePublicCatalogPage(conn, afterId, batchSize)) {
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) stores.add(map(rs));
+            }
+            return stores;
+        } catch (SQLException error) {
+            throw DataAccessException.of(error);
+        }
+    }
+
+    static PreparedStatement preparePublicCatalogPage(Connection conn, long afterId, int batchSize) throws SQLException {
+        String sql = "SELECT " + columns(conn) + " FROM print_shops s WHERE s.shop_id > ?"
+                + " AND (s.verification_status = 'VERIFIED' OR s.verification_status IS NULL)"
+                + " AND (s.status IS NULL OR s.status NOT IN ('INACTIVE','BLOCKED'))"
+                + " ORDER BY s.shop_id ASC LIMIT ?";
+        PreparedStatement ps = conn.prepareStatement(sql);
+        ps.setLong(1, Math.max(0, afterId));
+        ps.setInt(2, Math.max(1, Math.min(batchSize, 200)));
+        return ps;
+    }
+
     private static String columns(Connection conn) throws SQLException {
         Set<String> available = new HashSet<>();
         DatabaseMetaData metadata = conn.getMetaData();
@@ -92,7 +118,9 @@ public final class ShopDao {
             while (rs.next()) available.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
         }
         StringBuilder select = new StringBuilder("s.shop_id, s.shop_name, s.slug, s.description, s.logo_url,"
-                + " s.province, s.district, s.contact_phone, s.search_keywords, s.average_rating,"
+                + " s.province, s.district, s.contact_phone, s.search_keywords,"
+                + " COALESCE((SELECT AVG(rv.rating) FROM reviews rv"
+                + " WHERE rv.shop_id = s.shop_id AND rv.is_published = 1), 0) AS average_rating,"
                 + " s.status, s.verification_status,");
         appendOptionalColumn(select, available, "contact_email");
         appendOptionalColumn(select, available, "address_line");
@@ -102,9 +130,10 @@ public final class ShopDao {
         appendOptionalColumn(select, available, "operating_hours");
         appendOptionalColumn(select, available, "estimated_lead_days");
         appendOptionalColumn(select, available, "service_notes");
-        select.append(" (SELECT COUNT(DISTINCT o.order_id) FROM order_items oi"
-                + " JOIN orders o ON o.order_id = oi.order_id"
-                + " WHERE oi.shop_id = s.shop_id AND o.status = 'Đã hoàn thành') AS completed_orders");
+        select.append(" (SELECT COUNT(*) FROM reviews r WHERE r.shop_id = s.shop_id AND r.is_published = 1) AS review_count,")
+                .append(" (SELECT COUNT(DISTINCT o.order_id) FROM order_items oi")
+                .append(" JOIN orders o ON o.order_id = oi.order_id")
+                .append(" WHERE oi.shop_id = s.shop_id AND o.status = 'Đã hoàn thành') AS completed_orders");
         return select.toString();
     }
 
@@ -134,6 +163,7 @@ public final class ShopDao {
         store.setVerificationStatus(rs.getString("verification_status"));
         store.setRating(Math.round(rs.getDouble("average_rating") * 10) / 10.0);
         store.setCompletedOrders(rs.getLong("completed_orders"));
+        store.setReviewCount(rs.getLong("review_count"));
 
         String specialty = rs.getString("search_keywords");
         store.setSpecialty(specialty == null || specialty.isBlank() ? "Đa dạng" : specialty);
