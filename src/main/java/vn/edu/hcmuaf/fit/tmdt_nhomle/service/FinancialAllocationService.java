@@ -750,7 +750,7 @@ public final class FinancialAllocationService {
                                  commission_reversal_amount, seller_recovery_amount, status, created_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'READY', NOW())
                             ON DUPLICATE KEY UPDATE settlement_id=LAST_INSERT_ID(settlement_id)
-                            """)) {
+                            """, java.sql.Statement.RETURN_GENERATED_KEYS)) {
                         insert.setLong(1, shopId);
                         insert.setDate(2, java.sql.Date.valueOf(periodStart));
                         insert.setDate(3, java.sql.Date.valueOf(periodEnd));
